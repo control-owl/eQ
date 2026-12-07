@@ -36,9 +36,8 @@ const LICENSE_TEXT: &str = include_str!("../LICENSE");
 const DISCLAIMER_TEXT: &str = include_str!("../doc/disclaimer.md");
 const GUI_MARGIN: f32 = 10.0;
 const VALID_ENTROPY_SOURCES: &[&str] = &[
-  "MULTI",
   "RNG",
-  "QRNG",
+  "MULTI",
   #[cfg(feature = "dev")]
   "File",
 ];
@@ -439,7 +438,6 @@ struct GuiSettings {
   save_dialog: crypt::SaveWalletDialog,
   open_dialog: crypt::OpenWalletDialog,
   secrets_dialog: crypt::ShowSecretsDialog,
-  anu_dialog: crypt::ShowAnuDialog,
 
   help_dialog: help::HelpWindow,
 
@@ -458,20 +456,17 @@ struct GuiSettings {
 
 impl GuiSettings {
   fn new() -> Self {
-    let get_max_rows = e_q::get_free_memory_size();
-
     GuiSettings {
       theme: "Dark".to_string(),
       _language: "English".to_string(),
       maximized: false,
       zoom_factor: 1.0,
 
-      max_rows: get_max_rows,
+      max_rows: 1000,
 
       save_dialog: crypt::SaveWalletDialog::new(),
       open_dialog: crypt::OpenWalletDialog::default(),
       secrets_dialog: crypt::ShowSecretsDialog::new(),
-      anu_dialog: crypt::ShowAnuDialog::new(),
 
       help_dialog: help::HelpWindow::new(),
       multi_entropy_dialog: crypt::MultiEntropyWindow::new(),
@@ -520,7 +515,6 @@ enum WalletGenState {
   #[default]
   Idle,
 
-  WaitingForQrng,
   WaitingForPassphrase,
   ReadyToGenerate,
 }
@@ -1125,7 +1119,7 @@ impl EgoQuantum {
     let filter_lower = self.gui.coin_filter.trim().to_ascii_lowercase();
 
     // sort: 0 = none, 1 = symbol, 2 = coin name
-    let sort_id = egui::Id::new("wallet_table_sort");
+    let sort_id = egui::Id::unique("wallet_table_sort");
     let (mut sort_by, mut ascending) = ctx.data_mut(|d| *d.get_persisted_mut_or_insert_with(sort_id, || (0u8, true)));
 
     let mut builder = TableBuilder::new(ui)
@@ -1375,7 +1369,7 @@ impl EgoQuantum {
                 row.col(|ui| {
                   if first.public_key.as_str().contains('\n') {
                     let lines: Vec<&str> = first.public_key.lines().collect();
-                    let id = egui::Id::new(format!("pub_select:{}:{}", coin, *first.address));
+                    let id = egui::Id::unique(format!("pub_select:{}:{}", coin, *first.address));
                     let mut selected: usize = ctx.data_mut(|d| *d.get_persisted_mut_or_insert_with(id, || 0usize));
                     selected = selected.min(lines.len().saturating_sub(1));
 
@@ -1414,7 +1408,7 @@ impl EgoQuantum {
                 let mut hover_rect = ui.max_rect();
                 hover_rect = hover_rect.expand(80.0);
 
-                let id = egui::Id::new(format!("priv_select:{}:{}", coin, *first.address));
+                let id = egui::Id::unique(format!("priv_select:{}:{}", coin, *first.address));
                 let combo_open = ui.ctx().data(|d| d.get_temp::<bool>(id.with("open")).unwrap_or(false));
                 let is_visible = ui.rect_contains_pointer(hover_rect) || combo_open || !self.gui.hide_private_keys;
 
@@ -1509,7 +1503,7 @@ impl EgoQuantum {
                     row.col(|ui| {
                       if addr.public_key.as_str().contains('\n') {
                         let lines: Vec<&str> = addr.public_key.lines().collect();
-                        let id = egui::Id::new(format!("pub_sel:{}:{}", coin, *addr.address));
+                        let id = egui::Id::unique(format!("pub_sel:{}:{}", coin, *addr.address));
                         let mut selected: usize = ctx.data_mut(|d| *d.get_persisted_mut_or_insert_with(id, || 0usize));
                         selected = selected.min(lines.len().saturating_sub(1));
 
@@ -1548,7 +1542,7 @@ impl EgoQuantum {
                     let mut hover_rect = ui.max_rect();
                     hover_rect = hover_rect.expand(80.0);
 
-                    let id = egui::Id::new(format!("priv_sel:{}:{}", coin, *addr.address));
+                    let id = egui::Id::unique(format!("priv_sel:{}:{}", coin, *addr.address));
                     let combo_open = ui.ctx().data(|d| d.get_temp::<bool>(id.with("open")).unwrap_or(false));
                     let is_visible = ui.rect_contains_pointer(hover_rect) || combo_open || !self.gui.hide_private_keys;
 
@@ -2035,35 +2029,14 @@ impl eframe::App for EgoQuantum {
               .color(self.get_text_color());
 
             if ui.button(text).clicked() {
-              let needs_qrng = self.get_entropy_source().as_str() == "QRNG";
-
               let needs_passphrase = self.wallet.seed_secret.mnemonic_passphrase_source.as_str() == "Custom";
 
-              if needs_qrng {
-                self.gui.anu_dialog.entropy_length = self.wallet.seed_secret.entropy_length.clone();
-                self.gui.anu_dialog.open = true;
-                self.wallet.wallet_gen_state = WalletGenState::WaitingForQrng;
-              } else if needs_passphrase {
+              if needs_passphrase {
                 self.gui.mnemonic_passphrase_dialog.open = true;
                 self.wallet.wallet_gen_state = WalletGenState::WaitingForPassphrase;
               } else {
                 let source = self.get_entropy_source();
                 let _ = self.generate_new_wallet(Some(source));
-              }
-            }
-
-            if self.wallet.wallet_gen_state == WalletGenState::WaitingForQrng && !self.gui.anu_dialog.open && self.gui.anu_dialog.save_entropy {
-              if !self.gui.anu_dialog.randomized_entropy.is_empty() {
-                self.wallet.seed_secret.raw_entropy = self.gui.anu_dialog.randomized_entropy.clone();
-              }
-
-              self.gui.anu_dialog.save_entropy = false;
-
-              if self.wallet.seed_secret.mnemonic_passphrase_source.as_str() == "Custom" {
-                self.gui.mnemonic_passphrase_dialog.open = true;
-                self.wallet.wallet_gen_state = WalletGenState::WaitingForPassphrase;
-              } else {
-                self.wallet.wallet_gen_state = WalletGenState::ReadyToGenerate;
               }
             }
 
@@ -2095,7 +2068,6 @@ impl eframe::App for EgoQuantum {
     self.gui.save_dialog.show(ui.ctx());
     self.gui.open_dialog.show(ui.ctx());
     self.gui.secrets_dialog.show(ui.ctx());
-    self.gui.anu_dialog.show(ui.ctx());
     self.gui.version_dialog.show(ui.ctx());
     self.gui.mnemonic_passphrase_dialog.show(ui.ctx());
     self.gui.help_dialog.show(ui.ctx());
@@ -2103,7 +2075,7 @@ impl eframe::App for EgoQuantum {
 
     if let Some(loaded_wallet) = ui
       .ctx()
-      .data_mut(|d| d.remove_temp::<Zeroizing<CryptoWallet>>(egui::Id::new("loaded_wallet")))
+      .data_mut(|d| d.remove_temp::<Zeroizing<CryptoWallet>>(egui::Id::unique("loaded_wallet")))
     {
       self.wallet = loaded_wallet;
 
@@ -2114,7 +2086,7 @@ impl eframe::App for EgoQuantum {
 
     if let Some(loaded_mnemonic_passphrase) = ui
       .ctx()
-      .data_mut(|d| d.remove_temp::<Zeroizing<String>>(egui::Id::new("loaded_mnemonic_passphrase")))
+      .data_mut(|d| d.remove_temp::<Zeroizing<String>>(egui::Id::unique("loaded_mnemonic_passphrase")))
     {
       self.wallet.seed_secret.mnemonic_passphrase = loaded_mnemonic_passphrase;
       self.wallet.seed_secret.mnemonic_passphrase_source = Zeroizing::new(String::from("Custom"));
@@ -2126,7 +2098,7 @@ impl eframe::App for EgoQuantum {
 
     if let Some(multi_entropy_wallet) = ui
       .ctx()
-      .data_mut(|d| d.remove_temp::<Zeroizing<CryptoWallet>>(egui::Id::new("multi_entropy_wallet")))
+      .data_mut(|d| d.remove_temp::<Zeroizing<CryptoWallet>>(egui::Id::unique("multi_entropy_wallet")))
     {
       self.wallet = multi_entropy_wallet;
       self.wallet.seed_secret.entropy_source = Zeroizing::new(String::from("MULTI"));
@@ -2493,7 +2465,7 @@ impl ShowCustomMnemonicWindow {
 
         ui.ctx().data_mut(|d| {
           d.insert_temp(
-            egui::Id::new("loaded_mnemonic_passphrase"),
+            egui::Id::unique("loaded_mnemonic_passphrase"),
             Zeroizing::new(wallet.seed_secret.mnemonic_passphrase.to_string()),
           );
         });

@@ -6,7 +6,6 @@ use crate::{AppError, CryptoWallet, FunctionOutput, GUI_MARGIN, MnemonicLanguage
 
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
-use core::f32;
 use egui::{self, Align, Layout};
 use egui::{Color32, Context, RichText, ScrollArea, Ui, scroll_area::ScrollBarVisibility};
 #[cfg(any(feature = "osk", feature = "eq-os"))]
@@ -36,7 +35,6 @@ const SALT_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const SVG_BOX_SIZE: usize = 16;
-const ANU_COOLDOWN: u32 = 60 * 2;
 
 // SECTION: KDF
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
@@ -693,7 +691,7 @@ impl OpenWalletDialog {
     wallet.secret_keys.monero_keys.monero_spend_key = Zeroizing::new(hex::encode(spend_key).to_string());
 
     ctx.data_mut(|d| {
-      d.insert_temp(egui::Id::new("loaded_wallet"), Zeroizing::new(wallet));
+      d.insert_temp(egui::Id::unique("loaded_wallet"), Zeroizing::new(wallet));
     });
 
     Ok(())
@@ -1720,524 +1718,6 @@ impl eframe::App for ShowSecretsDialog {
   }
 }
 
-// SECTION: ANU DIALOG
-// -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
-
-#[derive(PartialEq, Eq, Clone, Copy, Zeroize, Debug, Default)]
-enum AnuTab {
-  #[default]
-  Anu,
-
-  Settings,
-}
-
-#[derive(PartialEq, Eq, Clone, Copy, Zeroize, Debug, Default)]
-enum AnuDataTypes {
-  #[default]
-  Hex16,
-
-  Uint8,
-  Uint16,
-}
-
-#[derive(PartialEq, Eq, Clone, Copy, Zeroize, Debug, Default)]
-enum EntropyMode {
-  #[default]
-  RandomValues,
-  SequentialSlice,
-}
-
-#[derive(Zeroize, ZeroizeOnDrop, Debug, Clone, Default)]
-pub struct ShowAnuDialog {
-  pub open: bool,
-
-  data_type: Zeroizing<AnuDataTypes>,
-  array_length: Zeroizing<u32>,
-  block_size: Zeroizing<u32>,
-
-  selected_tab: AnuTab,
-
-  fetched_json: Zeroizing<String>,
-  show_randomize: bool,
-
-  cooldown_secs: u32,
-
-  #[zeroize(skip)]
-  last_cooldown_update: Option<std::time::Instant>,
-
-  pub randomized_entropy: Zeroizing<String>,
-  selected_value_indices: Zeroizing<Vec<usize>>,
-  raw_values: Zeroizing<Vec<String>>,
-
-  entropy_mode: Zeroizing<EntropyMode>,
-  pub entropy_length: Zeroizing<usize>,
-
-  pub save_entropy: bool,
-}
-
-impl ShowAnuDialog {
-  pub fn new() -> Self {
-    Self {
-      open: false,
-
-      data_type: Zeroizing::new(AnuDataTypes::default()),
-      array_length: Zeroizing::new(10),
-      block_size: Zeroizing::new(10),
-
-      selected_tab: AnuTab::Anu,
-
-      fetched_json: Zeroizing::new(String::new()),
-      show_randomize: false,
-
-      cooldown_secs: 0,
-      last_cooldown_update: None,
-
-      randomized_entropy: Zeroizing::new(String::new()),
-      selected_value_indices: Zeroizing::new(Vec::new()),
-      raw_values: Zeroizing::new(Vec::new()),
-
-      entropy_mode: Zeroizing::new(EntropyMode::default()),
-      entropy_length: Zeroizing::new(256),
-
-      save_entropy: false,
-    }
-  }
-
-  pub fn show(
-    &mut self,
-    ctx: &egui::Context,
-  ) {
-    if !self.open {
-      return;
-    }
-
-    let mut open = self.open;
-
-    egui::Window::new("Create QRNG entropy").open(&mut open).resizable(true).show(ctx, |ui| {
-      let _ = self.ui_content(ui);
-    });
-
-    if !open {
-      self.close_and_clear();
-    }
-  }
-
-  fn close_and_clear(&mut self) {
-    self.zeroize();
-
-    *self = ShowAnuDialog::new();
-  }
-
-  fn ui_content(
-    &mut self,
-    ui: &mut egui::Ui,
-  ) -> FunctionOutput<()> {
-    self.update_cooldown(ui.ctx());
-
-    ui.add_space(GUI_MARGIN);
-
-    ui.horizontal(|ui| {
-      ui.selectable_value(&mut self.selected_tab, AnuTab::Anu, "ANU");
-      ui.selectable_value(&mut self.selected_tab, AnuTab::Settings, "Settings");
-    });
-
-    ui.separator();
-
-    egui::ScrollArea::vertical()
-      .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-      .show(ui, |ui| {
-        ui.with_layout(Layout::top_down(Align::Center), |ui| match self.selected_tab {
-          AnuTab::Anu => self.ui_anu(ui),
-          AnuTab::Settings => self.ui_settings(ui),
-        });
-      });
-
-    Ok(())
-  }
-
-  fn ui_anu(
-    &mut self,
-    ui: &mut egui::Ui,
-  ) -> FunctionOutput<()> {
-    ui.heading("ANU QRNG API");
-
-    ui.add_space(GUI_MARGIN);
-
-    ui.label("This interface fetches (Q)uantum (R)andom (N)umbers from the (A)ustralian (N)ational (U)niversity.");
-
-    ui.add_space(GUI_MARGIN);
-
-    if self.show_randomize && !self.randomized_entropy.is_empty() && ui.button("Randomize").clicked() {
-      self.randomize_entropy();
-    }
-
-    if self.show_randomize && !self.randomized_entropy.is_empty() && ui.button("Save").clicked() {
-      self.save_entropy = true;
-      self.open = false;
-    }
-
-    ui.label(format!("Generated {}-bit entropy:", *self.entropy_length));
-    let mut entropy_str = self.randomized_entropy.to_string();
-
-    ui.add(
-      egui::TextEdit::multiline(&mut entropy_str)
-        .desired_rows(5)
-        .desired_width(f32::INFINITY)
-        .font(egui::TextStyle::Monospace)
-        .interactive(false),
-    );
-
-    self.randomized_entropy = Zeroizing::new(entropy_str);
-
-    ui.add_space(GUI_MARGIN);
-
-    let button_label = if self.cooldown_secs == 0 {
-      "Generate QRNG".to_string()
-    } else {
-      format!("Wait {} s", self.cooldown_secs)
-    };
-    let mut generate_button = egui::Button::new(button_label);
-
-    if self.cooldown_secs > 0 {
-      ui.label("One request every 2 minutes");
-
-      ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000));
-
-      generate_button = generate_button.sense(egui::Sense::hover());
-    }
-
-    let resp = ui.add(generate_button);
-
-    if self.cooldown_secs > 0 {
-      resp.on_hover_text(format!("ANU QRNG API allows only 1 request per {} seconds.", ANU_COOLDOWN));
-    } else if resp.clicked() {
-      self.show_randomize = true;
-
-      self.fetch_anu_data();
-
-      self.selected_value_indices.clear();
-      self.randomize_entropy();
-
-      self.cooldown_secs = ANU_COOLDOWN;
-      self.last_cooldown_update = None;
-    }
-
-    ui.add_space(GUI_MARGIN);
-
-    ui.label("Raw ANU data:");
-
-    let mut job = egui::text::LayoutJob::default();
-
-    for (i, val) in self.raw_values.iter().enumerate() {
-      let color = if self.selected_value_indices.contains(&i) {
-        egui::Color32::RED
-      } else {
-        egui::Color32::PLACEHOLDER
-      };
-
-      job.append(&format!("{} ", val), 0.0, egui::TextFormat { color, ..Default::default() });
-    }
-
-    ui.label(job);
-
-    ui.add_space(GUI_MARGIN);
-
-    Ok(())
-  }
-
-  fn ui_settings(
-    &mut self,
-    ui: &mut egui::Ui,
-  ) -> FunctionOutput<()> {
-    ui.group(|ui| {
-      ui.heading("ANU API");
-      ui.add_space(GUI_MARGIN);
-
-      egui::ComboBox::from_label("Data type")
-        .selected_text(format!("{:?}", *self.data_type))
-        .show_ui(ui, |ui| {
-          ui.selectable_value(&mut *self.data_type, AnuDataTypes::Uint8, "uint8");
-          ui.selectable_value(&mut *self.data_type, AnuDataTypes::Uint16, "uint16");
-          ui.selectable_value(&mut *self.data_type, AnuDataTypes::Hex16, "hex16");
-        });
-      ui.add_space(GUI_MARGIN);
-
-      // min length = 256 bit - checksum + place for random
-      let min_length = match *self.data_type {
-        AnuDataTypes::Uint8 => 42,  // 42 * 8 bits = 336 bits
-        AnuDataTypes::Uint16 => 21, // 21 * 16 bits = 336 bits
-        AnuDataTypes::Hex16 => 7,   // 7 * 48 bits = 336 bits
-      };
-
-      ui.add(egui::Slider::new(&mut *self.array_length, min_length..=1024).text("Array length"));
-      ui.add(egui::Slider::new(&mut *self.block_size, min_length..=1024).text("Block size"));
-
-      ui.add_space(GUI_MARGIN);
-    });
-
-    ui.group(|ui| {
-      ui.heading("Entropy");
-
-      egui::ComboBox::from_label("Entropy extraction mode")
-        .selected_text(format!("{:?}", *self.entropy_mode))
-        .show_ui(ui, |ui| {
-          ui.selectable_value(&mut *self.entropy_mode, EntropyMode::RandomValues, "Random values");
-          ui.selectable_value(&mut *self.entropy_mode, EntropyMode::SequentialSlice, "Sequential slice");
-        });
-
-      ui.add_space(GUI_MARGIN);
-    });
-
-    Ok(())
-  }
-
-  fn fetch_anu_data(&mut self) {
-    let length = *self.array_length;
-    let size = *self.block_size;
-
-    let data_type = match &*self.data_type {
-      AnuDataTypes::Uint8 => "uint8",
-      AnuDataTypes::Uint16 => "uint16",
-      AnuDataTypes::Hex16 => "hex16",
-    };
-
-    let url = format!("https://qrng.anu.edu.au/API/jsonI.php?length={}&type={}&size={}", length, data_type, size);
-
-    let result = ureq::get(&url).call();
-
-    self.raw_values.clear();
-    self.fetched_json.clear();
-
-    match result {
-      Ok(mut resp) => match resp.body_mut().read_to_string() {
-        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-          Ok(json) => {
-            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-              match *self.data_type {
-                AnuDataTypes::Hex16 => {
-                  let mut vals = Vec::new();
-                  let mut bits = String::new();
-
-                  for item in arr {
-                    if let Some(s) = item.as_str() {
-                      // split into 2-char hex bytes
-                      for i in (0..s.len()).step_by(2) {
-                        let byte_hex = &s[i..i + 2];
-                        vals.push(byte_hex.to_string());
-
-                        if let Ok(byte) = u8::from_str_radix(byte_hex, 16) {
-                          bits.push_str(&format!("{:08b}", byte));
-                        }
-                      }
-                    }
-                  }
-
-                  *self.raw_values = vals;
-                  self.fetched_json = Zeroizing::new(bits);
-                }
-
-                AnuDataTypes::Uint8 => {
-                  let mut vals = Vec::new();
-                  let mut bits = String::new();
-
-                  for item in arr {
-                    if let Some(n) = item.as_u64() {
-                      vals.push(n.to_string());
-                      bits.push_str(&format!("{:08b}", n as u8));
-                    }
-                  }
-
-                  *self.raw_values = vals;
-                  self.fetched_json = Zeroizing::new(bits);
-                }
-
-                AnuDataTypes::Uint16 => {
-                  let mut vals = Vec::new();
-                  let mut bits = String::new();
-
-                  for item in arr {
-                    if let Some(n) = item.as_u64() {
-                      vals.push(n.to_string());
-                      bits.push_str(&format!("{:016b}", n as u16));
-                    }
-                  }
-
-                  *self.raw_values = vals;
-                  self.fetched_json = Zeroizing::new(bits);
-                }
-              }
-            }
-          }
-          Err(_) => self.fetched_json = Zeroizing::new(text),
-        },
-        Err(err) => self.fetched_json = Zeroizing::new(format!("Error reading response body: {}", err)),
-      },
-      Err(err) => self.fetched_json = Zeroizing::new(format!("HTTP error: {}", err)),
-    };
-  }
-
-  fn update_cooldown(
-    &mut self,
-    ctx: &egui::Context,
-  ) {
-    if self.cooldown_secs == 0 {
-      self.last_cooldown_update = None;
-      return;
-    }
-
-    let now = std::time::Instant::now();
-
-    if let Some(last) = self.last_cooldown_update {
-      if now.duration_since(last).as_secs() >= 1 {
-        let elapsed = now.duration_since(last).as_secs() as u32;
-        if elapsed >= self.cooldown_secs {
-          self.cooldown_secs = 0;
-          self.last_cooldown_update = None;
-        } else {
-          self.cooldown_secs -= elapsed;
-          self.last_cooldown_update = Some(now);
-        }
-        ctx.request_repaint(); // keep ticking
-      }
-    } else {
-      self.last_cooldown_update = Some(now);
-      ctx.request_repaint();
-    }
-  }
-
-  fn randomize_entropy(&mut self) {
-    use ring::rand::{SecureRandom, SystemRandom};
-
-    self.selected_value_indices.clear();
-    self.randomized_entropy = Zeroizing::new(String::new());
-
-    if self.raw_values.is_empty() {
-      self.randomized_entropy = Zeroizing::new(String::new());
-      return;
-    }
-
-    let mut per_value_bits: Vec<String> = Vec::new();
-
-    match *self.data_type {
-      AnuDataTypes::Hex16 => {
-        for v in self.raw_values.iter() {
-          if let Ok(byte) = u8::from_str_radix(v, 16) {
-            per_value_bits.push(format!("{:08b}", byte));
-          }
-        }
-      }
-      AnuDataTypes::Uint8 => {
-        for v in self.raw_values.iter() {
-          if let Ok(n) = v.parse::<u8>() {
-            per_value_bits.push(format!("{:08b}", n));
-          }
-        }
-      }
-      AnuDataTypes::Uint16 => {
-        for v in self.raw_values.iter() {
-          if let Ok(n) = v.parse::<u16>() {
-            per_value_bits.push(format!("{:016b}", n));
-          }
-        }
-      }
-    }
-
-    let rng = SystemRandom::new();
-
-    // RANDOM VALUE SELECTION
-    if *self.entropy_mode == EntropyMode::RandomValues {
-      let total_values = per_value_bits.len();
-      if total_values == 0 {
-        self.randomized_entropy = Zeroizing::new("No values".to_string());
-        return;
-      }
-
-      let mut buf = [0u8; 4];
-      let max_u32 = u32::MAX as u64;
-      let bound = (max_u32 / (total_values as u64)) * (total_values as u64);
-
-      let mut collected_bits = String::new();
-
-      while collected_bits.len() < *self.entropy_length {
-        let idx = loop {
-          rng.fill(&mut buf).expect("SystemRandom failed");
-          let v = u32::from_le_bytes(buf) as u64;
-          if v < bound {
-            break (v % (total_values as u64)) as usize;
-          }
-        };
-
-        self.selected_value_indices.push(idx);
-        collected_bits.push_str(&per_value_bits[idx]);
-
-        if self.selected_value_indices.len() > total_values {
-          break;
-        }
-      }
-
-      if collected_bits.len() < *self.entropy_length {
-        self.randomized_entropy = Zeroizing::new("Not enough entropy".to_string());
-        self.selected_value_indices.clear();
-        return;
-      }
-
-      let entropy = collected_bits.chars().take(*self.entropy_length).collect::<String>();
-      self.randomized_entropy = Zeroizing::new(entropy);
-      return;
-    }
-
-    // SEQUENTIAL SLICE
-    if *self.entropy_mode == EntropyMode::SequentialSlice {
-      let full_bitstring = per_value_bits.join("");
-
-      if full_bitstring.len() < *self.entropy_length {
-        self.randomized_entropy = Zeroizing::new("Not enough entropy".to_string());
-        return;
-      }
-
-      let max_offset = full_bitstring.len() - *self.entropy_length;
-
-      let mut buf = [0u8; 4];
-      rng.fill(&mut buf).expect("SystemRandom failed");
-      let rand32 = u32::from_le_bytes(buf) as usize;
-
-      let offset = rand32 % max_offset;
-
-      let entropy = full_bitstring[offset..offset + *self.entropy_length].to_string();
-      self.randomized_entropy = Zeroizing::new(entropy);
-
-      self.selected_value_indices.clear();
-
-      let mut bit_count = 0;
-      for (i, bits) in per_value_bits.iter().enumerate() {
-        let start = bit_count;
-        let end = bit_count + bits.len();
-
-        if offset < end && offset + *self.entropy_length > start {
-          self.selected_value_indices.push(i);
-        }
-
-        bit_count = end;
-      }
-    }
-  }
-}
-
-impl eframe::App for ShowAnuDialog {
-  fn ui(
-    &mut self,
-    ui: &mut egui::Ui,
-    _frame: &mut eframe::Frame,
-  ) {
-    self.update_cooldown(ui.ctx());
-
-    egui::CentralPanel::default().show(ui, |ui| {
-      ui.heading("ANU QRNG");
-      self.show(ui.ctx());
-    });
-  }
-}
-
 // SECTION: VIRTUAL KEYBOARD
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
@@ -2278,7 +1758,6 @@ enum EntropySection {
   Settings,
 
   Rng,
-  Qrng,
   Jitter,
   UserMovement,
   Final,
@@ -2290,7 +1769,6 @@ impl EntropySection {
       EntropySection::Settings => "Settings",
 
       EntropySection::Rng => "RNG",
-      EntropySection::Qrng => "QRNG",
       EntropySection::Jitter => "Jitter",
       EntropySection::UserMovement => "Mouse",
 
@@ -2309,16 +1787,11 @@ pub struct MultiEntropyWindow {
   pub mnemonic_dictionary: Zeroizing<MnemonicLanguage>,
 
   rng_entropy: Zeroizing<String>,
-  qrng_entropy: Zeroizing<String>,
   jitter_entropy: Zeroizing<String>,
   mouse_entropy: Zeroizing<String>,
   final_entropy: Zeroizing<String>,
 
-  qrng_full_bits: Zeroizing<String>,
-  qrng_disabled: bool,
-
   rng_saved: bool,
-  qrng_saved: bool,
   jitter_saved: bool,
   mouse_saved: bool,
 
@@ -2354,16 +1827,11 @@ impl MultiEntropyWindow {
       mnemonic_dictionary: Zeroizing::new(MnemonicLanguage::English),
 
       rng_entropy: Zeroizing::new(String::new()),
-      qrng_entropy: Zeroizing::new(String::new()),
       jitter_entropy: Zeroizing::new(String::new()),
       mouse_entropy: Zeroizing::new(String::new()),
       final_entropy: Zeroizing::new(String::new()),
 
-      qrng_full_bits: Zeroizing::new(String::new()),
-      qrng_disabled: cfg!(feature = "eq-os"),
-
       rng_saved: false,
-      qrng_saved: false,
       jitter_saved: false,
       mouse_saved: false,
 
@@ -2404,7 +1872,6 @@ impl MultiEntropyWindow {
 
   fn close_and_clear(&mut self) {
     self.rng_entropy.zeroize();
-    self.qrng_entropy.zeroize();
     self.jitter_entropy.zeroize();
     self.mouse_entropy.zeroize();
     self.final_entropy.zeroize();
@@ -2421,18 +1888,6 @@ impl MultiEntropyWindow {
     match section {
       EntropySection::Rng => {
         self.rng_saved = true;
-        if self.qrng_disabled || !cfg!(feature = "eq-os") {
-          if self.qrng_disabled {
-            self.selected_section = EntropySection::Jitter;
-          } else {
-            self.selected_section = EntropySection::Qrng;
-          }
-        } else {
-          self.selected_section = EntropySection::Qrng;
-        }
-      }
-      EntropySection::Qrng => {
-        self.qrng_saved = true;
         self.selected_section = EntropySection::Jitter;
       }
       EntropySection::Jitter => {
@@ -2495,14 +1950,9 @@ impl MultiEntropyWindow {
         ui.vertical(|ui| {
           ui.add_space(GUI_MARGIN);
 
-          let all_entropies_saved = self.rng_saved && (self.qrng_saved || self.qrng_disabled) && self.jitter_saved && self.mouse_saved;
+          let all_entropies_saved = self.rng_saved && self.jitter_saved && self.mouse_saved;
 
-          let mut sections = vec![
-            EntropySection::Rng,
-            EntropySection::Qrng,
-            EntropySection::Jitter,
-            EntropySection::UserMovement,
-          ];
+          let mut sections = vec![EntropySection::Rng, EntropySection::Jitter, EntropySection::UserMovement];
 
           if all_entropies_saved {
             sections.push(EntropySection::Final);
@@ -2514,8 +1964,7 @@ impl MultiEntropyWindow {
             let enabled = match section {
               EntropySection::Settings => true,
               EntropySection::Rng => self.started,
-              EntropySection::Qrng => self.rng_saved && !self.qrng_disabled,
-              EntropySection::Jitter => self.rng_saved && (self.qrng_saved || self.qrng_disabled),
+              EntropySection::Jitter => self.rng_saved,
               EntropySection::UserMovement => self.jitter_saved,
               EntropySection::Final => true,
             };
@@ -2524,12 +1973,6 @@ impl MultiEntropyWindow {
               ui.add_space(GUI_MARGIN);
               ui.separator();
               ui.add_space(GUI_MARGIN);
-            }
-
-            if section == EntropySection::Qrng && self.qrng_disabled {
-              let label = RichText::new(format!("[Disabled] {}", section.label())).color(Color32::RED).small();
-              ui.add_enabled(false, egui::Button::new(label));
-              continue;
             }
 
             if !enabled {
@@ -2541,7 +1984,6 @@ impl MultiEntropyWindow {
 
             let saved = match section {
               EntropySection::Rng => self.rng_saved,
-              EntropySection::Qrng => self.qrng_saved,
               EntropySection::Jitter => self.jitter_saved,
               EntropySection::UserMovement => self.mouse_saved,
               EntropySection::Settings | EntropySection::Final => false,
@@ -2567,12 +2009,7 @@ impl MultiEntropyWindow {
           ui.label(RichText::new("Progress").strong());
           ui.add_space(GUI_MARGIN);
 
-          let sources = [
-            (self.rng_saved, false),
-            (self.qrng_saved, self.qrng_disabled),
-            (self.jitter_saved, false),
-            (self.mouse_saved, false),
-          ];
+          let sources = [(self.rng_saved, false), (self.jitter_saved, false), (self.mouse_saved, false)];
 
           let total_sources = sources.iter().filter(|(_, disabled)| !disabled).count();
           let saved_count = sources.iter().filter(|(saved, _)| *saved).count();
@@ -2593,7 +2030,6 @@ impl MultiEntropyWindow {
       .show(ui, |ui| match self.selected_section {
         EntropySection::Settings => self.render_settings_panel(ui),
         EntropySection::Rng => self.render_source_panel(ui, EntropySection::Rng),
-        EntropySection::Qrng => self.render_source_panel(ui, EntropySection::Qrng),
         EntropySection::Jitter => self.render_source_panel(ui, EntropySection::Jitter),
         EntropySection::UserMovement => self.render_mouse_panel(ui),
         EntropySection::Final => self.render_final_panel(ui, ui.ctx().clone()),
@@ -2610,9 +2046,6 @@ impl MultiEntropyWindow {
       }
       EntropySection::Rng => {
         "Collects secure random data from your operating system. This is the main and required entropy source, so it is always used first and forms the foundation for the rest of the collection process."
-      }
-      EntropySection::Qrng => {
-        "Fetches random data from the ANU quantum random number service. This adds another independent source of entropy, and it can be skipped if you are offline or do not want to use a network-based source."
       }
       EntropySection::Jitter => {
         "Uses tiny CPU timing variations as an additional source of randomness. It works entirely on your device, does not require an internet connection, and helps diversify the entropy collection process."
@@ -2692,40 +2125,17 @@ impl MultiEntropyWindow {
       ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let is_saved = match section {
           EntropySection::Rng => self.rng_saved,
-          EntropySection::Qrng => self.qrng_saved || self.qrng_disabled,
           EntropySection::Jitter => self.jitter_saved,
           _ => false,
         };
 
         let is_empty = match section {
           EntropySection::Rng => self.rng_entropy.is_empty(),
-          EntropySection::Qrng => self.qrng_entropy.is_empty(),
           EntropySection::Jitter => self.jitter_entropy.is_empty(),
           _ => true,
         };
 
         let is_randomizing = self.randomizing == Some(section);
-
-        if section == EntropySection::Qrng && !cfg!(feature = "eq-os") && !is_saved {
-          if ui
-            .button(RichText::new("Skip QRNG").strong())
-            .on_hover_text("Skip quantum entropy download")
-            .clicked()
-          {
-            self.qrng_disabled = true;
-            self.qrng_saved = false;
-            self.qrng_entropy.zeroize();
-            self.qrng_entropy.clear();
-            self.qrng_full_bits.zeroize();
-            self.qrng_full_bits.clear();
-
-            self.randomizing = None;
-
-            self.selected_section = EntropySection::Jitter;
-
-            return;
-          }
-        }
 
         let can_save = !is_saved && !is_empty && !is_randomizing;
         if ui
@@ -2767,17 +2177,7 @@ impl MultiEntropyWindow {
       EntropySection::Rng => {
         Self::text_group(ui, "RNG Entropy", &mut self.rng_entropy, true);
       }
-      EntropySection::Qrng => {
-        if self.qrng_disabled {
-          ui.label(
-            RichText::new("QRNG skipped (offline mode)")
-              .color(Color32::from_rgb(180, 140, 40))
-              .italics(),
-          );
-        } else {
-          Self::text_group(ui, "QRNG Entropy", &mut self.qrng_entropy, true);
-        }
-      }
+
       EntropySection::Jitter => {
         Self::text_group(ui, "Jitter Entropy", &mut self.jitter_entropy, true);
       }
@@ -2906,7 +2306,7 @@ impl MultiEntropyWindow {
           wallet.seed_secret.mnemonic_dictionary = self.mnemonic_dictionary.clone();
 
           ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::new("multi_entropy_wallet"), Zeroizing::new(wallet));
+            d.insert_temp(egui::Id::unique("multi_entropy_wallet"), Zeroizing::new(wallet));
           });
 
           self.open = false;
@@ -2984,11 +2384,6 @@ impl MultiEntropyWindow {
           self.rng_entropy.clear();
         }
 
-        EntropySection::Qrng => {
-          self.qrng_entropy.zeroize();
-          self.qrng_entropy.clear();
-        }
-
         EntropySection::Jitter => {
           self.jitter_entropy.zeroize();
           self.jitter_entropy.clear();
@@ -3023,33 +2418,6 @@ impl MultiEntropyWindow {
         let bits = bytes_to_bitstring_exact(&conditioned[..bytes_needed], final_bits);
 
         self.rng_entropy = bits;
-      }
-
-      EntropySection::Qrng => {
-        let needed_pool = 10 * final_bits;
-
-        if self.qrng_full_bits.len() < needed_pool {
-          self.fetch_qrng_pool(needed_pool);
-        }
-
-        if self.qrng_full_bits.len() < needed_pool {
-          self.qrng_entropy.zeroize();
-          self.qrng_entropy.clear();
-          return;
-        }
-
-        match self.select_random_bits(&self.qrng_full_bits, final_bits) {
-          Some(bits) => {
-            let conditioned = self.secure_condition_source(bits.as_bytes(), b"eQ/source/qrng-anu/v1");
-
-            let bits = bytes_to_bitstring_exact(&conditioned[..bytes_needed.min(conditioned.len())], final_bits);
-            self.qrng_entropy = bits;
-          }
-          None => {
-            self.qrng_entropy.zeroize();
-            self.qrng_entropy.clear();
-          }
-        }
       }
 
       EntropySection::Jitter => {
@@ -3176,12 +2544,6 @@ impl MultiEntropyWindow {
 
     let rng_bytes = Zeroizing::new(bitstring_to_bytes(self.rng_entropy.as_str()));
 
-    let qrng_bytes = if !self.qrng_entropy.is_empty() {
-      Some(Zeroizing::new(bitstring_to_bytes(self.qrng_entropy.as_str())))
-    } else {
-      None
-    };
-
     let jitter_bytes = if !self.jitter_entropy.is_empty() {
       Some(Zeroizing::new(bitstring_to_bytes(self.jitter_entropy.as_str())))
     } else {
@@ -3207,10 +2569,6 @@ impl MultiEntropyWindow {
     };
 
     append_source(transcript.as_mut(), b"os-csprng", rng_bytes.as_slice());
-
-    if let Some(ref qrng) = qrng_bytes {
-      append_source(transcript.as_mut(), b"qrng", qrng.as_slice());
-    }
 
     if let Some(ref jitter) = jitter_bytes {
       append_source(transcript.as_mut(), b"jitter", jitter.as_slice());
@@ -3258,91 +2616,6 @@ impl MultiEntropyWindow {
     }
 
     self.final_entropy = final_bits_string;
-  }
-
-  fn fetch_qrng_pool(
-    &mut self,
-    needed_bits: usize,
-  ) {
-    let bytes_needed = (needed_bits + 7) / 8;
-    let array_len = (bytes_needed as u32).clamp(42, 1024);
-    let block_size = array_len;
-
-    let url = format!(
-      "https://qrng.anu.edu.au/API/jsonI.php?length={}&type=uint8&size={}",
-      array_len, block_size
-    );
-
-    self.qrng_full_bits.clear();
-
-    let result = ureq::get(&url).call();
-    match result {
-      Ok(mut resp) => match resp.body_mut().read_to_string() {
-        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-          Ok(json) => {
-            if let Some(arr) = json.get("data").and_then(|v| v.as_array()) {
-              let mut bits = String::with_capacity(arr.len() * 8);
-              for item in arr {
-                if let Some(n) = item.as_u64() {
-                  bits.push_str(&format!("{:08b}", n as u8));
-                }
-              }
-              if bits.len() >= needed_bits {
-                *self.qrng_full_bits = bits;
-              }
-            }
-          }
-          Err(_) => {}
-        },
-        Err(_) => {}
-      },
-      Err(_) => {}
-    }
-  }
-
-  fn select_random_bits(
-    &self,
-    pool: &str,
-    target_bits: usize,
-  ) -> Option<Zeroizing<String>> {
-    use ring::rand::{SecureRandom, SystemRandom};
-
-    if pool.len() < target_bits {
-      return None;
-    }
-
-    let rng = SystemRandom::new();
-    let mut out = Zeroizing::new(String::with_capacity(target_bits));
-    let mut used = vec![false; pool.len()];
-    let mut selected = 0usize;
-
-    let mut buf = [0u8; 4];
-    let max_u32 = u32::MAX as u64;
-    let bound = (max_u32 / (pool.len() as u64)) * (pool.len() as u64);
-
-    while selected < target_bits {
-      let idx = loop {
-        if rng.fill(&mut buf).is_err() {
-          return None;
-        }
-        let v = u32::from_le_bytes(buf) as u64;
-        if v < bound {
-          break (v % (pool.len() as u64)) as usize;
-        }
-      };
-
-      if !used[idx] {
-        used[idx] = true;
-        out.push(pool.as_bytes()[idx] as char);
-        selected += 1;
-      }
-
-      if selected + used.iter().filter(|&&b| b).count() >= pool.len() {
-        break;
-      }
-    }
-
-    if out.len() == target_bits { Some(out) } else { None }
   }
 }
 

@@ -5,7 +5,6 @@
 
 use include_dir::{Dir, include_dir};
 use sha2::{Digest, Sha256, Sha512};
-use sysinfo::{RefreshKind, System};
 use zeroize::Zeroizing;
 
 pub static RES_DIR: Dir<'_> = include_dir!("res");
@@ -14,24 +13,8 @@ pub static DOC_DIR: Dir<'_> = include_dir!("doc");
 const BLOCK_SIZE: usize = 128;
 const HASH_SIZE: usize = 64;
 // TODO: Check how many bytes is one address entry
-const BYTES_PER_ROW: u64 = 450; // estimated, ????
 
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
-
-pub fn get_free_memory_size() -> usize {
-  let mut system = System::new_with_specifics(RefreshKind::everything().without_memory());
-  system.refresh_memory();
-
-  let available_memory = system.available_memory();
-
-  if available_memory > 0 {
-    ((available_memory as f64 * 0.8) / BYTES_PER_ROW as f64) as usize
-  } else {
-    // TODO: get total active coins number from ECDB
-    // Minimum fallback
-    300
-  }
-}
 
 pub fn calculate_max_text_width(
   ui: &mut egui::Ui,
