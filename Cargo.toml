@@ -6,7 +6,7 @@
 [package]
 name = "eQ"
 description = "High-Performance Cryptographic Key Generator"
-version = "1.5.0"
+version = "1.6.0"
 authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
 license = "CC-BY-NC-ND-4.0"
 repository = "https://github.com/control-owl/eQ"
@@ -19,32 +19,33 @@ build = "build.rs"
 [dependencies]
 
 # GUI
-egui = "0.36.1"
-eframe = "0.36.1"
-egui_extras = { version = "0.36.1", features = ["svg", "image", "all_loaders"] }
-egui_commonmark = { version = "0.25.0", features = ["load-images"] }
+egui = "0.38.0"
+eframe = "0.38.0"
+egui_extras = { version = "0.38.0", features = ["svg", "image", "all_loaders"] }
+egui_commonmark = { version = "0.27.0", features = ["load-images"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-rfd = "0.17.2"
+rfd = "0.18.0"
 svg = "0.18.0"
 
 # System and environment
-sysinfo = "0.39.6"
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 include_dir = "0.7.4"
 
 # Crypto primitives and hashing
-sha2 = "0.11.0"
+sha2 = "0.11.3"
 sha3 = "0.12.0"
 tiny-keccak = { version = "2.0.2", features = ["sha3", "keccak"] }
 ripemd = "0.2.0"
 ring = "0.17.14"
+rand_jitter = "0.6.1"
+rand_core = "0.10.1"
 
 # Curve libraries
-secp256k1 = "0.31.1"
+secp256k1 = "0.33.1"
 ed25519-dalek = "3.0.0"
-ed25519-bip32 = "0.4.3"
-curve25519-dalek = "5.0.0"
-sp-core = "43.0.0"
+ed25519-bip32 = "0.5.0"
+curve25519-dalek = "5.1.0"
+sp-core = "44.0.0"
 num-bigint = "0.5.1"
 
 # Encodings and formatting
@@ -54,20 +55,18 @@ bech32 = "0.12.0"
 base32 = "0.5.1"
 base64 = "0.23.1"
 base58-monero = "2.1.0"
-crc32fast = "1.5.0"
-blake2 = "0.10.6"
-blake2b_simd = "1.0.4"
+crc32fast = "1.5.6"
+blake2 = "0.11.0"
+blake2b_simd = "1.0.5"
 digest = "0.11.3"
-ciborium = "0.2.2"
 
 # Secrets
-shamir_share = "0.2.1"
-zeroize = { version = "1.9.0", features = ["derive"] }
+shamir_share = "0.2.2"
+zeroize = { version = "1.9.2", features = ["derive"] }
 
 # ANU
-ureq = "3.3.0"
+ureq = "3.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
 
 # eQ-OS
 egui_keyboard = { version = "0.8.0", optional = true }

@@ -1,3 +1,14 @@
+# version 1.6.0
+- new: multi entropy combined from:
+    - RNG
+    - QRNG
+    - Jitter
+    - Mouse movement
+
+
+---
+
+
 # version 1.5.0
 - new coin: Monero (XMR)
 - new coin: Algorand (ALGO)

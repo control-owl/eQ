@@ -30,11 +30,11 @@ enum HelpSection {
   #[default]
   Overview,
   KeyGeneration,
-  Anu,
   StatusBar,
   WalletFile,
   SupportedCoins,
   Changelog,
+  Donations,
 }
 
 impl HelpSection {
@@ -42,11 +42,11 @@ impl HelpSection {
     match self {
       HelpSection::Overview => "Overview",
       HelpSection::KeyGeneration => "Key Generation",
-      HelpSection::Anu => "ANU QRNG",
       HelpSection::StatusBar => "Status Bar",
       HelpSection::WalletFile => "Wallet File",
       HelpSection::SupportedCoins => "Supported Coins",
       HelpSection::Changelog => "Changelog",
+      HelpSection::Donations => "Donations",
     }
   }
 
@@ -54,11 +54,11 @@ impl HelpSection {
     match self {
       HelpSection::Overview => "overview.md",
       HelpSection::KeyGeneration => "key_generation.md",
-      HelpSection::Anu => "anu.md",
       HelpSection::StatusBar => "status_bar.md",
       HelpSection::WalletFile => "wallet_file.md",
       HelpSection::SupportedCoins => "supported_coins.md",
       HelpSection::Changelog => "changelog.md",
+      HelpSection::Donations => "donations.md",
     }
   }
 }
@@ -124,11 +124,11 @@ impl HelpWindow {
     let sections = [
       HelpSection::Overview,
       HelpSection::KeyGeneration,
-      HelpSection::Anu,
       HelpSection::StatusBar,
       HelpSection::WalletFile,
       HelpSection::SupportedCoins,
       HelpSection::Changelog,
+      HelpSection::Donations,
     ];
 
     for &section in &sections {
@@ -145,9 +145,9 @@ impl HelpWindow {
   ) {
     ui.style_mut().url_in_tooltip = true;
 
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::both()
       .content_margin(egui::Margin::same(GUI_MARGIN as i8))
-      .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+      .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
       .show(ui, |ui| {
         ui.take_available_width();
 

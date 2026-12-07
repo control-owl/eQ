@@ -24,7 +24,7 @@ use num_bigint::BigUint;
 use ring::hmac;
 use ring::pbkdf2;
 use ripemd::Ripemd160;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use sha3::Keccak256;
 use sp_core::crypto::Ss58Codec;
 use sp_core::{DeriveJunction, Pair, sr25519};
@@ -38,7 +38,7 @@ const MNEMONIC_PASSPHRASE_LENGTH: u32 = 128;
 const MONERO_PREFIX_LEN: usize = 3;
 const NANO_ALPHABET: &[u8] = b"13456789abcdefghijkmnopqrstuwxyz";
 
-//                                    SEED
+// SECTION: SEED
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_seed(
@@ -53,17 +53,6 @@ pub fn generate_seed(
       full_entropy = wallet.seed_secret.full_entropy.clone();
       mnemonic_dictionary = wallet.seed_secret.mnemonic_dictionary.clone();
     }
-    "QRNG" => {
-      let raw_entropy: Zeroizing<String> = wallet.seed_secret.raw_entropy.clone();
-
-      let entropy_checksum: Zeroizing<String> = e_q::calculate_checksum_for_entropy(raw_entropy.clone());
-      wallet.seed_secret.entropy_checksum = entropy_checksum.clone();
-
-      full_entropy = Zeroizing::new(format!("{}{}", *raw_entropy, *entropy_checksum));
-      wallet.seed_secret.full_entropy = full_entropy.clone();
-
-      mnemonic_dictionary = wallet.seed_secret.mnemonic_dictionary.clone();
-    }
     "RNG" => {
       let entropy_length: Zeroizing<usize> = wallet.seed_secret.entropy_length.clone();
       mnemonic_dictionary = wallet.seed_secret.mnemonic_dictionary.clone();
@@ -75,6 +64,18 @@ pub fn generate_seed(
       wallet.seed_secret.entropy_checksum = entropy_checksum.clone();
 
       full_entropy = Zeroizing::new(format!("{}{}", *raw_entropy, *entropy_checksum));
+      wallet.seed_secret.full_entropy = full_entropy.clone();
+    }
+    "MULTI" => {
+      let raw_entropy: Zeroizing<String> = wallet.seed_secret.raw_entropy.clone();
+
+      let entropy_checksum: Zeroizing<String> = e_q::calculate_checksum_for_entropy(raw_entropy.clone());
+      wallet.seed_secret.entropy_checksum = entropy_checksum.clone();
+
+      full_entropy = Zeroizing::new(format!("{}{}", *raw_entropy, *entropy_checksum));
+
+      mnemonic_dictionary = wallet.seed_secret.mnemonic_dictionary.clone();
+
       wallet.seed_secret.full_entropy = full_entropy.clone();
     }
     _ => {
@@ -364,7 +365,7 @@ pub fn get_derivation_path(
   Ok(derivation_path)
 }
 
-//                                SECP256K1 KEYS
+// SECTION: SECP256K1 KEYS
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_secp256k1_master_keys(wallet: &mut CryptoWallet) -> FunctionOutput<()> {
@@ -424,12 +425,10 @@ pub fn generate_secp256k1_master_keys(wallet: &mut CryptoWallet) -> FunctionOutp
   };
 
   let master_secret_key =
-    secp256k1::SecretKey::from_byte_array(*array).map_err(|err| AppError::log(format!("Invalid master_secret_key: {err:?}")))?;
+    secp256k1::SecretKey::from_secret_bytes(*array).map_err(|err| AppError::log(format!("Invalid master_secret_key: {err:?}")))?;
 
-  let secp = secp256k1::Secp256k1::new();
-
-  let master_public_key_bytes: Zeroizing<[u8; 33]> = Zeroizing::new(secp256k1::PublicKey::from_secret_key(&secp, &master_secret_key).serialize());
-  master_secret_key.secret_bytes().zeroize();
+  let master_public_key_bytes: Zeroizing<[u8; 33]> = Zeroizing::new(secp256k1::PublicKey::from_secret_key(&master_secret_key).serialize());
+  master_secret_key.to_secret_bytes().zeroize();
 
   let mut master_public_key: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::new());
 
@@ -516,7 +515,7 @@ pub fn generate_secp256k1_child_keys(wallet: &mut CryptoWallet) -> FunctionOutpu
   let array: Zeroizing<[u8; 32]> =
     Zeroizing::new(<[u8; 32]>::try_from(private_key.as_slice()).map_err(|err| AppError::log(format!("private_key must be 32 bytes {:?}", err)))?);
 
-  let secret_key = secp256k1::SecretKey::from_byte_array(*array).map_err(|err| AppError::log(format!("Invalid secret_key: {:?}", err)))?;
+  let secret_key = secp256k1::SecretKey::from_secret_bytes(*array).map_err(|err| AppError::log(format!("Invalid secret_key: {:?}", err)))?;
 
   let mut chain_code_array: Zeroizing<[u8; 32]> = Zeroizing::new([0u8; 32]);
   chain_code_array.copy_from_slice(&chain_code);
@@ -524,7 +523,7 @@ pub fn generate_secp256k1_child_keys(wallet: &mut CryptoWallet) -> FunctionOutpu
   let mut public_key_array: Zeroizing<[u8; 33]> = Zeroizing::new([0u8; 33]);
   public_key_array.copy_from_slice(&public_key);
 
-  wallet.secret_keys.child_secp256k1_keys.child_private_key_bytes = Zeroizing::new(secret_key.secret_bytes().to_vec());
+  wallet.secret_keys.child_secp256k1_keys.child_private_key_bytes = Zeroizing::new(secret_key.to_secret_bytes().to_vec());
   wallet.secret_keys.child_secp256k1_keys.child_public_key_bytes = Zeroizing::new(public_key_array.to_vec());
   wallet.secret_keys.child_secp256k1_keys.child_chain_code_bytes = Zeroizing::new(chain_code_array.to_vec());
 
@@ -541,7 +540,6 @@ pub fn derive_secp256k1_child(
     return Err(AppError::log(format!("Problem with index {:?}", index)));
   }
 
-  let secp = secp256k1::Secp256k1::new();
   let mut data: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(37));
 
   if *hardened {
@@ -552,8 +550,8 @@ pub fn derive_secp256k1_child(
       <[u8; 32]>::try_from(parent_key.as_slice()).map_err(|err| AppError::log(format!("Slice error: parent_key must be 32 bytes: {:?}", err)))?,
     );
 
-    let parent_secret_key = secp256k1::SecretKey::from_byte_array(*array).map_err(|err| AppError::log(format!("Invalid SecretKey: {err}")))?;
-    let parent_pubkey = secp256k1::PublicKey::from_secret_key(&secp, &parent_secret_key);
+    let parent_secret_key = secp256k1::SecretKey::from_secret_bytes(*array).map_err(|err| AppError::log(format!("Invalid SecretKey: {err}")))?;
+    let parent_pubkey = secp256k1::PublicKey::from_secret_key(&parent_secret_key);
 
     data.extend_from_slice(&parent_pubkey.serialize()[..]);
   }
@@ -589,11 +587,10 @@ pub fn derive_secp256k1_child(
   };
 
   let child_private_key =
-    secp256k1::SecretKey::from_byte_array(*combined_bytes_padded).map_err(|err| AppError::log(format!("Invalid child_private_key: {err}")))?;
-  let child_private_key_bytes: Zeroizing<Vec<u8>> = Zeroizing::new(child_private_key.secret_bytes().to_vec());
+    secp256k1::SecretKey::from_secret_bytes(*combined_bytes_padded).map_err(|err| AppError::log(format!("Invalid child_private_key: {err}")))?;
+  let child_private_key_bytes: Zeroizing<Vec<u8>> = Zeroizing::new(child_private_key.to_secret_bytes().to_vec());
 
-  let child_public_key_bytes: Zeroizing<Vec<u8>> =
-    Zeroizing::new(secp256k1::PublicKey::from_secret_key(&secp, &child_private_key).serialize().to_vec());
+  let child_public_key_bytes: Zeroizing<Vec<u8>> = Zeroizing::new(secp256k1::PublicKey::from_secret_key(&child_private_key).serialize().to_vec());
 
   Ok(ChildSecp256k1KeySecretData {
     child_private_key_bytes,
@@ -635,7 +632,6 @@ pub fn generate_secp256k1_address(wallet: &mut CryptoWallet) -> FunctionOutput<(
       if !wallet.wallet_data.bitcoin_legacy_addresses {
         return generate_taproot_address(wallet, &public_key, &derivation_path, private_key);
       } else {
-        // wallet.address_components.coin_name = Zeroizing::new(String::from("Bitcoin (Legacy)"));
         wallet.address_components.derivation_path.purpose = Zeroizing::new(wallet.wallet_data.active_bip);
 
         let old_derivation_path: Zeroizing<String> = match get_derivation_path("secp256k1", wallet) {
@@ -654,7 +650,6 @@ pub fn generate_secp256k1_address(wallet: &mut CryptoWallet) -> FunctionOutput<(
       if !wallet.wallet_data.litecoin_legacy_addresses {
         return generate_taproot_address(wallet, &public_key, &derivation_path, private_key);
       } else {
-        // wallet.address_components.coin_name = Zeroizing::new(String::from("Litecoin (Legacy)"));
         wallet.address_components.derivation_path.purpose = Zeroizing::new(wallet.wallet_data.active_bip);
 
         let old_derivation_path: Zeroizing<String> = match get_derivation_path("secp256k1", wallet) {
@@ -708,8 +703,6 @@ pub fn generate_secp256k1_address(wallet: &mut CryptoWallet) -> FunctionOutput<(
     // Zilliqa
     313 => {
       if wallet.wallet_data.zilliqa_legacy_addresses {
-        coin_name = Zeroizing::new(String::from("Zilliqa (Legacy)"));
-
         let secp_pubkey = match &public_key {
           CryptoPublicKey::Secp256k1(pk) => pk,
           _ => {
@@ -779,7 +772,7 @@ pub fn generate_secp256k1_address(wallet: &mut CryptoWallet) -> FunctionOutput<(
   Ok(())
 }
 
-//                                ED25519 KEYS
+// SECTION: ED25519 KEYS
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_ed25519_master_keys(wallet: &mut CryptoWallet) -> FunctionOutput<()> {
@@ -1067,10 +1060,11 @@ pub fn generate_ed25519_address(wallet: &mut CryptoWallet) -> FunctionOutput<()>
   Ok(())
 }
 
-//                                SR25519 KEYS
+// SECTION: SR25519 KEYS
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_sr25519_master_keys(wallet: &mut CryptoWallet) -> FunctionOutput<()> {
+  // BUG: sr25519 excepts only English mnemonic words
   let (pair, seed) = sr25519::Pair::from_phrase(&wallet.seed_secret.mnemonic_words, Some(&wallet.seed_secret.mnemonic_passphrase))
     .map_err(|err| AppError::log(format!("Failed to create sr25519 keypair from mnemonic: {:?}", err)))?;
 
@@ -1096,7 +1090,7 @@ pub fn generate_sr25519_child_keys(wallet: &mut CryptoWallet) -> FunctionOutput<
   Ok(())
 }
 
-//                                  ADDRESSES
+// SECTION: ADDRESSES
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_public_key(wallet: &mut CryptoWallet) -> FunctionOutput<CryptoPublicKey> {
@@ -1104,8 +1098,6 @@ pub fn generate_public_key(wallet: &mut CryptoWallet) -> FunctionOutput<CryptoPu
 
   match key_derivation.as_str() {
     "secp256k1" => {
-      let secp = secp256k1::Secp256k1::new();
-
       let child_private_key: Zeroizing<[u8; 32]> = Zeroizing::new(
         wallet
           .secret_keys
@@ -1117,8 +1109,8 @@ pub fn generate_public_key(wallet: &mut CryptoWallet) -> FunctionOutput<CryptoPu
       );
 
       let secret_key =
-        secp256k1::SecretKey::from_byte_array(*child_private_key).map_err(|err| AppError::log(format!("Invalid SecretKey: {:?}", err)))?;
-      let secp_pub_key = secp256k1::PublicKey::from_secret_key(&secp, &secret_key);
+        secp256k1::SecretKey::from_secret_bytes(*child_private_key).map_err(|err| AppError::log(format!("Invalid SecretKey: {:?}", err)))?;
+      let secp_pub_key = secp256k1::PublicKey::from_secret_key(&secret_key);
 
       Ok(CryptoPublicKey::Secp256k1(secp_pub_key))
     }
@@ -1240,7 +1232,7 @@ pub fn create_private_key_for_address(
       extended_key.extend_from_slice(&wallet_import_format_bytes);
 
       if let Some(private_key) = private_key {
-        extended_key.extend_from_slice(&private_key.secret_bytes());
+        extended_key.extend_from_slice(&private_key.to_secret_bytes());
 
         if *compressed {
           extended_key.push(0x01);
@@ -1264,9 +1256,9 @@ pub fn create_private_key_for_address(
     "keccak256" => {
       if let Some(private_key) = private_key {
         if *coin_index == 195 {
-          Ok(Zeroizing::new(hex::encode(private_key.secret_bytes())))
+          Ok(Zeroizing::new(hex::encode(private_key.to_secret_bytes())))
         } else {
-          Ok(Zeroizing::new(format!("0x{}", hex::encode(private_key.secret_bytes()))))
+          Ok(Zeroizing::new(format!("0x{}", hex::encode(private_key.to_secret_bytes()))))
         }
       } else {
         Err(AppError::log("Private key must be provided".to_string()))
@@ -1274,7 +1266,7 @@ pub fn create_private_key_for_address(
     }
     "sha256+ripemd160" => match private_key {
       Some(key) => {
-        let private_key_hex = hex::encode(key.secret_bytes());
+        let private_key_hex = hex::encode(key.to_secret_bytes());
         Ok(Zeroizing::new(private_key_hex))
       }
       None => Err(AppError::log(String::from("Private key must be provided"))),
@@ -1294,7 +1286,7 @@ fn encode_private_key(
     Ok(Zeroizing::new(bs58::encode(private_key_bytes).into_string()))
   } else {
     let secret_key =
-      secp256k1::SecretKey::from_byte_array(*private_key_bytes).map_err(|err| AppError::log(format!("Invalid SecretKey: {:?}", err)))?;
+      secp256k1::SecretKey::from_secret_bytes(*private_key_bytes).map_err(|err| AppError::log(format!("Invalid SecretKey: {:?}", err)))?;
 
     create_private_key_for_address(
       Some(&secret_key),
@@ -1572,7 +1564,7 @@ pub fn generate_addresses_for_all_coins(wallet: &mut CryptoWallet) -> FunctionOu
   Ok(())
 }
 
-//                                 COSMOS (ATOM)
+// SECTION: COSMOS (ATOM)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 fn generate_atom_address(pub_compressed: Zeroizing<Vec<u8>>) -> FunctionOutput<Zeroizing<String>> {
@@ -1621,7 +1613,7 @@ fn bech32_encode<Checksum: bech32::Checksum>(
   Ok(data)
 }
 
-//                                   NEM (XEM)
+// SECTION: NEM (XEM)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_nem_address(
@@ -1684,7 +1676,7 @@ fn keccak256_nis1(data: Zeroizing<Vec<u8>>) -> Zeroizing<[u8; 32]> {
   out
 }
 
-//                               OPEN ASSETS (OA)
+// SECTION: OPEN ASSETS (OA)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 fn generate_open_assets_address(
@@ -1794,7 +1786,7 @@ fn generate_open_assets_address(
   Ok(())
 }
 
-//                                   TAPROOT
+// SECTION: TAPROOT
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 fn encode_taproot_bech32m(
@@ -1829,17 +1821,16 @@ fn tweak_taproot_key(internal_key: Zeroizing<[u8; 32]>) -> FunctionOutput<Zeroiz
   hasher.update(merkle_root);
   let tweak = hasher.finalize();
 
-  let secp = secp256k1::Secp256k1::new();
   let internal_pubkey =
     secp256k1::XOnlyPublicKey::from_byte_array(*internal_key).map_err(|e| AppError::log(format!("Invalid x-only public key: {}", e)))?;
 
   let tweak_scalar = secp256k1::Scalar::from_be_bytes(tweak.into()).map_err(|_| AppError::log("Invalid tweak scalar"))?;
 
   let tweaked = internal_pubkey
-    .add_tweak(&secp, &tweak_scalar)
+    .add_tweak(&tweak_scalar)
     .map_err(|e| AppError::log(format!("Taproot tweak failed: {}", e)))?;
 
-  let serialized: Zeroizing<[u8; 32]> = Zeroizing::new(tweaked.0.serialize());
+  let serialized: Zeroizing<[u8; 32]> = Zeroizing::new(tweaked.0.to_byte_array());
 
   Ok(serialized)
 }
@@ -1945,7 +1936,7 @@ pub fn generate_taproot_address(
   Ok(())
 }
 
-//                                 ZILLIQA (ZIL)
+// SECTION: ZILLIQA (ZIL)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 fn generate_zilliqa_address(pub_compressed: Zeroizing<Vec<u8>>) -> FunctionOutput<Zeroizing<String>> {
@@ -1962,7 +1953,7 @@ fn generate_zilliqa_address(pub_compressed: Zeroizing<Vec<u8>>) -> FunctionOutpu
   Ok(address)
 }
 
-//                                 MONERO (XMR)
+// SECTION: MONERO (XMR)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn monero_seed_to_mnemonic(
@@ -2117,7 +2108,7 @@ pub fn generate_monero_subaddress(
   Ok(address)
 }
 
-//                                   NANO (XNO)
+// SECTION: NANO (XNO)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_nano_public_key(private_key: &Zeroizing<[u8; 32]>) -> FunctionOutput<Zeroizing<[u8; 32]>> {
@@ -2187,7 +2178,7 @@ pub fn generate_nano_address(public_key: &Zeroizing<Vec<u8>>) -> FunctionOutput<
   Ok(address)
 }
 
-//                                Cardano (ADA)
+// SECTION: Cardano (ADA)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 fn blake2b_224(input: Zeroizing<Vec<u8>>) -> FunctionOutput<Zeroizing<Vec<u8>>> {
@@ -2359,7 +2350,7 @@ fn binary_string_to_bytes(bits: Zeroizing<String>) -> FunctionOutput<Zeroizing<V
   Ok(bytes)
 }
 
-//                                Algorand (ALGO)
+// SECTION: Algorand (ALGO)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 pub fn generate_algorand_address(pubkey: Zeroizing<Vec<u8>>) -> FunctionOutput<Zeroizing<String>> {
@@ -2392,7 +2383,7 @@ pub fn generate_algorand_address(pubkey: Zeroizing<Vec<u8>>) -> FunctionOutput<Z
   Ok(address)
 }
 
-//                                Polkadot (DOT)
+// SECTION: Polkadot (DOT)
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 fn get_sr25519_account_path(full_derivation_path: Zeroizing<String>) -> FunctionOutput<Zeroizing<String>> {
