@@ -44,7 +44,7 @@ b5d0b44c372e9c433d9567be156b5a80cd004828e74691fe85197db50938a7e3
 ### Technical Notes
 
 - Entropy must be uniformly random; bias reduces security.  
-- eQ supports multiple entropy sources (`RNG`, `QRNG`, `File`).  
+- eQ supports multiple entropy sources (`RNG`, `MULTI`, `File`).  
 - Entropy is never reused across wallets unless explicitly saved.  
 - Entropy length directly determines checksum size in BIP-39.
 

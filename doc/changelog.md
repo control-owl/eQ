@@ -1,10 +1,11 @@
 # version 1.6.0
 - new: multi entropy combined from:
     - RNG
-    - QRNG
     - Jitter
     - Mouse movement
-
+- ANU QRNG removed, ANU canceled their free service
+    - really disappointed in ANU
+- a lot of Crates upgraded
 
 ---
 

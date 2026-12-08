@@ -24,7 +24,7 @@ The `Entropy` section displays the currently selected entropy source used for ge
 Available options:
 
 - RNG (Default)  
-- QRNG  
+- MULTI
 - File (In development)
 
 ---
@@ -41,18 +41,6 @@ This method:
 - avoids network-based interception risks.
 
 From a security perspective, local RNG is deterministic only in the sense that it depends on the system’s entropy pool, but modern OS RNGs (e.g., `/dev/urandom`, `getrandom()`, RDRAND) are considered cryptographically secure for wallet generation.
-
----
-
-#### QRNG
-
-Selecting `QRNG` uses quantum entropy downloaded from the ANU Quantum Random Number Generator API.
-
-When `QRNG` is selected and you press `Generate New Wallet`, a dedicated window appears:
-
-![ANU](doc/attachments/anu-default-window.png)
-
-For detailed behavior, extraction modes, and security considerations, refer to the **`ANU QRNG`** documentation section.
 
 ---
 

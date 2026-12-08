@@ -4,7 +4,7 @@ eQ is a high-performance, privacy-focused key generator designed for users who w
 It supports **+290** coins, follows all major industry standards, and gives you complete transparency over every step of the key-generation process.
 
 All sensitive operations-entropy generation, mnemonic creation, seed derivation, and key generation-are performed **locally on your machine**. 
-No network connection is required unless you explicitly choose to use `QRNG` for quantum-grade entropy.
+No network connection is required.
 
 
 ---
@@ -28,27 +28,11 @@ The application is built in Rust and uses modern cryptographic libraries to ensu
 ### Strong Security by Default
 
 - All sensitive data is **zeroed from memory** after use 
-- Supports **RNG**, **QRNG**, and (soon) **File-based** entropy 
+- Supports **RNG**, **MULTI**, and (soon) **File-based** entropy 
 - Optional **128-character high-entropy mnemonic passphrase** 
 - Fully deterministic BIP-39, BIP-32 / SLIP-0010 key derivation 
 - Hardened derivation paths enabled by default 
 - No telemetry, no tracking, no external dependencies
-
-
----
-
-
-### Quantum-Grade Entropy (Optional)
-
-If you want additional randomness, eQ integrates with the **ANU Quantum Random Number Generator**. 
-This provides entropy sourced from quantum vacuum fluctuations.
-
-You remain in control:
-
-- Data is downloaded once
-- Bits can be randomized locally 
-- Entropy extraction mode is selectable
-
 
 
 ---

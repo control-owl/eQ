@@ -23,22 +23,13 @@ CC-BY-NC-ND-4.0
 Control Owl [2023-2026]
 ```
 
-**eQ** is a **high-performance, security-focused cryptographic key generator** built with **Rust** and **egui**. It provides fast, deterministic, and zero-dependency key generation for **293 cryptocurrencies**, with optional **quantum-grade entropy** sourced from the **Australian National University (ANU) Quantum Random Number Generator**.
+**eQ** is a **fast security-focused crypto key generator** built with **Rust** and **egui**. It provides fast, deterministic, and zero-dependency key generation for **293 cryptocurrencies**.
 
 This is the second generation of our key generator, following [QR2M](https://github.com/control-owl/QR2M).
 
 ---
 
 ## Key Highlights
-
-### **Quantum-grade entropy (QRNG)**
-
-eQ can source entropy from the **ANU Quantum Random Numbers Server**, which generates randomness from **vacuum fluctuations measured via quantum optics** - a fundamentally unpredictable physical process.
-
-- Official ANU QRNG service: [https://qrng.anu.edu.au](https://qrng.anu.edu.au)
-- API documentation: [https://qrng.anu.edu.au/contact/api-documentation/](https://qrng.anu.edu.au/contact/api-documentation/)
-
-This provides an additional entropy option beyond system RNGs, especially valuable for users who want **verifiable, physics-based randomness** rather than algorithmic PRNG output.
 
 ### **Security-first design**
 
