@@ -1,0 +1,3 @@
+- [ ] finish multi_entropy.md
+- [ ] add more images to status_bar.md (every section should have one image)
+- [ ] 

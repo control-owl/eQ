@@ -1,5 +1,5 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "OWL LICENSE 1.0"
+// license = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl. All rights reserved."
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 use include_dir::{Dir, include_dir};
@@ -11,7 +11,6 @@ pub static DOC_DIR: Dir<'_> = include_dir!("doc");
 
 const BLOCK_SIZE: usize = 128;
 const HASH_SIZE: usize = 64;
-// TODO: Check how many bytes is one address entry
 
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 

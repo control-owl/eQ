@@ -1,11 +1,12 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "OWL LICENSE 1.0"
+// license = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl. All rights reserved."
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 use crate::{AppError, CryptoWallet, FunctionOutput, GUI_MARGIN, MnemonicLanguage, SeedSecretData, Zeroize, ZeroizeOnDrop, Zeroizing};
 
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
+use argon2::{Algorithm, Argon2, Params as Argon2Params, Version as Argon2Version};
 use egui::{self, Align, Layout};
 use egui::{Color32, Context, RichText, ScrollArea, Ui, scroll_area::ScrollBarVisibility};
 #[cfg(any(feature = "osk", feature = "eq-os"))]
@@ -19,40 +20,45 @@ use sha2::{Digest, Sha512};
 use shamir_share::{Config, ShamirShare, Share};
 use std::cell::RefCell;
 use std::default::Default;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use svg::Document;
 use svg::node::element::Rectangle;
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 pub type SharedWallet = Rc<RefCell<Zeroizing<CryptoWallet>>>;
 use rand_jitter::JitterRng;
 
 const WALLET_HEADER: &[u8; 2] = b"eQ";
 const WALLET_VERSION: u8 = 1;
 const PAYLOAD_VERSION: u8 = 1;
-const WALLET_KDF_VERSION: u8 = 1;
+const KDF_ID_PBKDF2: u8 = 1;
+const KDF_ID_ARGON2ID: u8 = 2;
 const SALT_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const SVG_BOX_SIZE: usize = 16;
+const ARGON2_DEFAULT_MEMORY_MB: u32 = 64;
+const ARGON2_DEFAULT_ITERATIONS: u32 = 3;
+const ARGON2_DEFAULT_PARALLELISM: u32 = 4;
+const ARGON2_MIN_MEMORY_MB: u32 = 19;
+const ARGON2_MAX_MEMORY_MB: u32 = 1024;
+const ARGON2_MIN_ITERATIONS: u32 = 2;
+const ARGON2_MAX_ITERATIONS: u32 = 10;
+const ARGON2_MIN_PARALLELISM: u32 = 1;
+const ARGON2_MAX_PARALLELISM: u32 = 16;
 
 // SECTION: KDF
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum KdfParams {
-  // Version 1: AES_256_GCM
-  Pbkdf2 {
-    rounds: u32,
-  },
-
-  // Version 2: Argon2id
-  #[cfg(feature = "dev")]
-  Argon2id {
-    iterations: u32,
-    memory_kb: u32,
-    parallelism: u32,
-  },
+  Pbkdf2 { rounds: u32 },
+  Argon2id { iterations: u32, memory_kb: u32, parallelism: u32 },
 }
 
 impl KdfParams {
@@ -61,7 +67,7 @@ impl KdfParams {
     data: &[u8],
   ) -> Result<Self, AppError> {
     match version {
-      1 => {
+      KDF_ID_PBKDF2 => {
         if data.len() != 4 {
           return Err(AppError::log("PBKDF2 param length must be 4"));
         }
@@ -72,21 +78,32 @@ impl KdfParams {
             return Err(AppError::log(format!("Failed to parse rounds from data: {:?}", err)));
           }
         };
+
+        if rounds == 0 {
+          return Err(AppError::log("PBKDF2 rounds must be > 0"));
+        }
+
         Ok(KdfParams::Pbkdf2 { rounds })
       }
 
-      // TODO: Implement Argon2id
-      //       2 => {
-      //         if data.len() != 12 {
-      //           return Err(AppError::log("Argon2id params must be 12 bytes"));
-      //         }
-      //
-      //         let mut offset = 0;
-      //         let iterations = u32::from_le_bytes(self.read_u32_le(data, &mut offset)?);
-      //         let memory_kb = u32::from_le_bytes(self.read_u32_le(data, &mut offset)?);
-      //         let parallelism = u32::from_le_bytes(self.read_u32_le(data, &mut offset)?);
-      //         Ok(KdfParams::Argon2id { iterations, memory_kb, parallelism })
-      //       }
+      KDF_ID_ARGON2ID => {
+        if data.len() != 12 {
+          return Err(AppError::log("Argon2id params must be 12 bytes"));
+        }
+
+        let iterations = u32::from_le_bytes(data[0..4].try_into().map_err(|_| AppError::log("Argon2 iterations"))?);
+        let memory_kb = u32::from_le_bytes(data[4..8].try_into().map_err(|_| AppError::log("Argon2 memory"))?);
+        let parallelism = u32::from_le_bytes(data[8..12].try_into().map_err(|_| AppError::log("Argon2 parallelism"))?);
+
+        validate_argon2_params(iterations, memory_kb, parallelism)?;
+
+        Ok(KdfParams::Argon2id {
+          iterations,
+          memory_kb,
+          parallelism,
+        })
+      }
+
       _ => Err(AppError::log(format!("Unsupported KDF ID: {version}"))),
     }
   }
@@ -95,7 +112,6 @@ impl KdfParams {
     match self {
       KdfParams::Pbkdf2 { rounds } => rounds.to_le_bytes().to_vec(),
 
-      #[cfg(feature = "dev")]
       KdfParams::Argon2id {
         iterations,
         memory_kb,
@@ -105,7 +121,6 @@ impl KdfParams {
         vector.extend_from_slice(&iterations.to_le_bytes());
         vector.extend_from_slice(&memory_kb.to_le_bytes());
         vector.extend_from_slice(&parallelism.to_le_bytes());
-
         vector
       }
     }
@@ -113,20 +128,16 @@ impl KdfParams {
 
   pub fn kdf_id(&self) -> u8 {
     match self {
-      KdfParams::Pbkdf2 { .. } => 1,
-
-      #[cfg(feature = "dev")]
-      KdfParams::Argon2id { .. } => 2,
+      KdfParams::Pbkdf2 { .. } => KDF_ID_PBKDF2,
+      KdfParams::Argon2id { .. } => KDF_ID_ARGON2ID,
     }
   }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KdfChoice {
-  #[default]
   Pbkdf2,
-
-  #[cfg(feature = "dev")]
+  #[default]
   Argon2id,
 }
 
@@ -142,12 +153,51 @@ impl std::fmt::Display for KdfChoice {
     f: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result {
     match self {
-      KdfChoice::Pbkdf2 => write!(f, "PBKDF2-SHA256"),
-
-      #[cfg(feature = "dev")]
+      KdfChoice::Pbkdf2 => write!(f, "PBKDF2-SHA512"),
       KdfChoice::Argon2id => write!(f, "Argon2id"),
     }
   }
+}
+
+fn validate_argon2_params(
+  iterations: u32,
+  memory_kb: u32,
+  parallelism: u32,
+) -> FunctionOutput<()> {
+  if iterations < ARGON2_MIN_ITERATIONS {
+    return Err(AppError::log(format!(
+      "Argon2id iterations must be >= {} (got {})",
+      ARGON2_MIN_ITERATIONS, iterations
+    )));
+  }
+  if iterations > ARGON2_MAX_ITERATIONS {
+    return Err(AppError::log(format!(
+      "Argon2id iterations must be <= {} (got {})",
+      ARGON2_MAX_ITERATIONS, iterations
+    )));
+  }
+
+  let min_kb = ARGON2_MIN_MEMORY_MB.saturating_mul(1024);
+  let max_kb = ARGON2_MAX_MEMORY_MB.saturating_mul(1024);
+  if memory_kb < min_kb {
+    return Err(AppError::log(format!("Argon2id memory must be >= {} KiB (got {})", min_kb, memory_kb)));
+  }
+  if memory_kb > max_kb {
+    return Err(AppError::log(format!("Argon2id memory must be <= {} KiB (got {})", max_kb, memory_kb)));
+  }
+
+  if !(ARGON2_MIN_PARALLELISM..=ARGON2_MAX_PARALLELISM).contains(&parallelism) {
+    return Err(AppError::log(format!(
+      "Argon2id parallelism must be in {}..={} (got {})",
+      ARGON2_MIN_PARALLELISM, ARGON2_MAX_PARALLELISM, parallelism
+    )));
+  }
+
+  if memory_kb < parallelism.saturating_mul(8) {
+    return Err(AppError::log("Argon2id memory_kb must be at least 8 * parallelism".to_string()));
+  }
+
+  Ok(())
 }
 
 // SECTION: SAVE WALLET DIALOG
@@ -164,6 +214,7 @@ pub struct SaveWalletDialog {
 
   pub use_advance: bool,
   pub use_sss: bool,
+  pub use_svg: bool,
   pub total_images: u8,
   pub threshold: u8,
 
@@ -198,6 +249,7 @@ impl SaveWalletDialog {
 
       use_advance: false,
       use_sss: false,
+      use_svg: false,
       total_images: 1,
       threshold: 1,
 
@@ -210,9 +262,9 @@ impl SaveWalletDialog {
       kdf_choice: KdfChoice::default(),
 
       pbkdf2_rounds: 1_000_000,
-      argon2_iterations: 3,
-      argon2_memory_mb: 64,
-      argon2_parallelism: 4,
+      argon2_iterations: ARGON2_DEFAULT_ITERATIONS,
+      argon2_memory_mb: ARGON2_DEFAULT_MEMORY_MB,
+      argon2_parallelism: ARGON2_DEFAULT_PARALLELISM,
 
       #[cfg(any(feature = "osk", feature = "eq-os"))]
       keyboard: VirtualKeyboard::default(),
@@ -249,9 +301,15 @@ impl SaveWalletDialog {
       let wallet_data = wallet_rc.borrow();
       let save_dialog = self.clone();
 
-      let total_images = save_dialog.total_images;
-      let threshold = save_dialog.threshold;
+      let (total_images, threshold) = if save_dialog.use_sss {
+        (save_dialog.total_images, save_dialog.threshold)
+      } else {
+        (1u8, 1u8)
+      };
+
       let redundancy = save_dialog.pixel_redundancy;
+      let save_as_svg = save_dialog.use_svg;
+      let extension = if save_as_svg { "svg" } else { "eQ" };
 
       if threshold == 0 || total_images == 0 || threshold > total_images {
         return Err(AppError::log("Shamir parameters are set wrong".to_string()));
@@ -261,11 +319,22 @@ impl SaveWalletDialog {
         return Err(AppError::log("Empty wallet, nothing to save".to_string()));
       }
 
+      if save_dialog.password.is_empty() {
+        return Err(AppError::log("Password is required to encrypt the wallet".to_string()));
+      }
+
+      if save_dialog.password != save_dialog.password_confirm {
+        return Err(AppError::log("Password and confirmation do not match".to_string()));
+      }
+
       let encrypted_blob: Zeroizing<Vec<u8>> = match encrypt_wallet(
         wallet_data.clone(),
         Zeroizing::new(save_dialog.password.clone()),
-        save_dialog.pbkdf2_rounds,
         save_dialog.kdf_choice,
+        save_dialog.pbkdf2_rounds,
+        save_dialog.argon2_iterations,
+        save_dialog.argon2_memory_mb,
+        save_dialog.argon2_parallelism,
       ) {
         Ok(blob) => blob,
         Err(err) => {
@@ -289,26 +358,33 @@ impl SaveWalletDialog {
         }
       };
 
-      if self.direct_save {
-        for (i, share) in shares.iter().enumerate() {
-          let svg = match create_svg(Zeroizing::new(share.clone()), redundancy) {
+      let write_one = |path: &Path, share: &[u8]| -> FunctionOutput<()> {
+        if save_as_svg {
+          let svg = match create_svg(Zeroizing::new(share.to_vec()), redundancy) {
             Ok(image) => image,
             Err(_) => return Err(AppError::log("Problem with creating SVG")),
           };
+          svg::save(path, &svg).map_err(|e| AppError::log(format!("Problem saving SVG image {:?}: {:?}", path, e)))?;
+        } else {
+          write_eq_share(path, share)?;
+        }
+        Ok(())
+      };
 
-          let filename = format!("{}-{}.svg", self.wallet_name, i + 1);
+      if self.direct_save {
+        let base_name = self.wallet_name.trim();
+        let safe_base: String = base_name
+          .chars()
+          .map(|c| if c == '/' || c == '\\' || c == ':' || c.is_control() { '_' } else { c })
+          .collect();
 
-          let save_location = match &self.save_location {
-            Some(path) => path,
-            None => "",
-          };
+        let save_location = self.save_location.as_deref().unwrap_or("");
 
+        for (i, share) in shares.iter().enumerate() {
+          let filename = format!("{}-{}.{}", safe_base, i + 1, extension);
           let mut output_path = PathBuf::from(save_location);
           output_path.push(&filename);
-
-          if let Err(e) = svg::save(&output_path, &svg) {
-            return Err(AppError::log(format!("Problem saving SVG image {:?}: {:?}", output_path, e)));
-          }
+          write_one(&output_path, share)?;
         }
       } else {
         match rfd::FileDialog::new().set_title("Save wallet file(s)").pick_folder() {
@@ -318,24 +394,16 @@ impl SaveWalletDialog {
             }
 
             let base_name = save_dialog.wallet_name.trim();
-            let safe_base = base_name
+            let safe_base: String = base_name
               .chars()
               .map(|c| if c == '/' || c == '\\' || c == ':' || c.is_control() { '_' } else { c })
-              .collect::<String>();
+              .collect();
 
             for (i, share) in shares.iter().enumerate() {
-              let svg = match create_svg(Zeroizing::new(share.clone()), redundancy) {
-                Ok(image) => image,
-                Err(_) => return Err(AppError::log("Problem with creating SVG")),
-              };
-
-              let filename = format!("{}-{}.svg", safe_base, i + 1);
-              let mut out_path: PathBuf = folder.clone();
+              let filename = format!("{}-{}.{}", safe_base, i + 1, extension);
+              let mut out_path = folder.clone();
               out_path.push(&filename);
-
-              if let Err(e) = svg::save(&out_path, &svg) {
-                return Err(AppError::log(format!("Problem saving SVG image {:?}: {:?}", out_path, e)));
-              }
+              write_one(&out_path, share)?;
             }
 
             {
@@ -455,18 +523,22 @@ impl SaveWalletDialog {
             ui.add_space(GUI_MARGIN);
 
             ui.group(|ui| {
-              ui.heading("SVG pixel redundancy");
+              ui.heading("Wallet file format");
               ui.add_space(GUI_MARGIN);
 
-              ui.horizontal(|ui| {
-                ui.label("Redundancy:");
+              ui.checkbox(&mut self.use_svg, "Save wallet as SVG image?");
 
-                ui.add(
-                  egui::Slider::new(&mut self.pixel_redundancy, min_redundancy..=max_redundancy)
-                    .smart_aim(true)
-                    .trailing_fill(true),
-                )
-              });
+              if self.use_svg {
+                ui.add_space(GUI_MARGIN);
+                ui.horizontal(|ui| {
+                  ui.label("Pixel Redundancy:");
+                  ui.add(
+                    egui::Slider::new(&mut self.pixel_redundancy, min_redundancy..=max_redundancy)
+                      .smart_aim(true)
+                      .trailing_fill(true),
+                  );
+                });
+              };
             });
 
             ui.add_space(GUI_MARGIN);
@@ -477,12 +549,10 @@ impl SaveWalletDialog {
               ui.heading("Key derivation function");
               ui.add_space(GUI_MARGIN);
 
-              egui::ComboBox::from_label("Encryption method")
+              egui::ComboBox::from_label("Key derivation")
                 .selected_text(format!("{}", self.kdf_choice))
                 .show_ui(ui, |ui| {
-                  ui.selectable_value(&mut self.kdf_choice, KdfChoice::Pbkdf2, "PBKDF2-SHA256");
-
-                  #[cfg(feature = "dev")]
+                  ui.selectable_value(&mut self.kdf_choice, KdfChoice::Pbkdf2, "PBKDF2-SHA512");
                   ui.selectable_value(&mut self.kdf_choice, KdfChoice::Argon2id, "Argon2id");
                 });
 
@@ -494,41 +564,39 @@ impl SaveWalletDialog {
                     ui.label("Rounds:");
                     ui.add(egui::Slider::new(&mut self.pbkdf2_rounds, min_pbkdf2_rounds..=max_pbkdf2_rounds).logarithmic(true));
                   });
+                  ui.label(RichText::new("PBKDF2-HMAC-SHA512 → 32-byte AES-256 key").small().weak());
                 }
 
-                #[cfg(feature = "dev")]
                 KdfChoice::Argon2id => {
-                  let min_argon2_iterations: u32 = 1;
-                  let max_argon2_iterations: u32 = 10;
-                  let min_argon2_memory: u32 = 16;
-                  let max_argon2_memory: u32 = 1024;
-                  let min_argon2_parallelism: u32 = 1;
-                  let max_argon2_parallelism: u32 = 10;
-
                   ui.horizontal(|ui| {
-                    ui.label("Iterations:");
+                    ui.label("Iterations (t):");
                     ui.add(
-                      egui::Slider::new(&mut self.argon2_iterations, min_argon2_iterations..=max_argon2_iterations)
-                        .smart_aim(true)
-                        .trailing_fill(true),
-                    )
-                  });
-                  ui.horizontal(|ui| {
-                    ui.label("Memory (MB):");
-                    ui.add(
-                      egui::Slider::new(&mut self.argon2_memory_mb, min_argon2_memory..=max_argon2_memory)
+                      egui::Slider::new(&mut self.argon2_iterations, ARGON2_MIN_ITERATIONS..=ARGON2_MAX_ITERATIONS)
                         .smart_aim(true)
                         .trailing_fill(true),
                     );
                   });
                   ui.horizontal(|ui| {
-                    ui.label("Parallelism:");
+                    ui.label("Memory (MiB):");
                     ui.add(
-                      egui::Slider::new(&mut self.argon2_parallelism, min_argon2_parallelism..=max_argon2_parallelism)
+                      egui::Slider::new(&mut self.argon2_memory_mb, ARGON2_MIN_MEMORY_MB..=ARGON2_MAX_MEMORY_MB)
                         .smart_aim(true)
                         .trailing_fill(true),
                     );
                   });
+                  ui.horizontal(|ui| {
+                    ui.label("Parallelism (p):");
+                    ui.add(
+                      egui::Slider::new(&mut self.argon2_parallelism, ARGON2_MIN_PARALLELISM..=ARGON2_MAX_PARALLELISM)
+                        .smart_aim(true)
+                        .trailing_fill(true),
+                    );
+                  });
+                  ui.label(
+                    RichText::new("Argon2id (RFC 9106). Defaults: 64 MiB, t=3, p=4. Params stored in wallet header.")
+                      .small()
+                      .weak(),
+                  );
                 }
               }
             });
@@ -588,7 +656,7 @@ pub struct OpenWalletDialog {
   pub password: String,
   pub show_password: bool,
 
-  pub selected_svgs: Vec<String>,
+  pub selected_files: Vec<String>,
   decoded_shares: Zeroizing<Vec<Vec<u8>>>,
 
   // TODO: Improve
@@ -610,24 +678,24 @@ impl OpenWalletDialog {
   ) -> FunctionOutput<()> {
     use ring::hmac;
 
+    self.decode_selected_shares()?;
+
     if self.decoded_shares.is_empty() {
       return Err(AppError::log("No valid shares decoded"));
+    }
+
+    if self.password.is_empty() {
+      return Err(AppError::log("Password is required to decrypt the wallet"));
     }
 
     let encrypted_blob: Zeroizing<Vec<u8>> = if self.decoded_shares.len() == 1 {
       Zeroizing::new(self.decoded_shares[0].clone())
     } else {
       let config = Config::new().with_integrity_check(false).with_compression(false);
+      let n = self.decoded_shares.len() as u8;
 
-      let combined_secret: Zeroizing<Vec<u8>> = shamir_combine(
-        self.decoded_shares.clone(),
-        Zeroizing::new(self.decoded_shares.len() as u8),
-        Zeroizing::new(self.decoded_shares.len() as u8),
-        config,
-      )
-      .map_err(|err| AppError::log(format!("Problem with combining shamir's secrets: {:?}", err)))?;
-
-      combined_secret
+      shamir_combine(self.decoded_shares.clone(), Zeroizing::new(n), Zeroizing::new(n), config)
+        .map_err(|err| AppError::log(format!("Problem with combining shamir's secrets: {:?}", err)))?
     };
 
     let data: Zeroizing<Vec<u8>> = match decrypt_wallet(Zeroizing::new(self.password.clone()), &encrypted_blob) {
@@ -729,97 +797,93 @@ impl OpenWalletDialog {
     #[cfg(any(feature = "osk", feature = "eq-os"))]
     self.keyboard.0.pump_events(ui.ctx());
 
-    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-      ui.add_space(GUI_MARGIN);
+    egui::ScrollArea::both()
+      .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+      .show(ui, |ui| {
+        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
+          ui.add_space(GUI_MARGIN);
 
-      ui.group(|ui| {
-        if self.selected_svgs.is_empty() {
-          ui.label("No shares selected");
-        } else {
-          ui.label(format!("Selected {} share(s):", self.selected_svgs.len()));
-          for path in &self.selected_svgs {
-            let file_name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
-            ui.label(file_name.to_string());
-          }
-        }
+          ui.group(|ui| {
+            if self.selected_files.is_empty() {
+              ui.label("No shares selected");
+            } else {
+              ui.label(format!("Selected {} share(s):", self.selected_files.len()));
+              for path in &self.selected_files {
+                let file_name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
+                ui.label(file_name.to_string());
+              }
+            }
 
-        ui.add_space(GUI_MARGIN);
+            ui.add_space(GUI_MARGIN);
 
-        if ui.button("Select SVG shares").clicked() {
-          // TODO: Add osk support for direct file read
+            if ui.button("Select wallet shares").clicked() {
+              // TODO: Add osk support for direct file read
+              self.pick_share_files();
+            }
 
-          self.pick_svg_files();
-        }
+            if !self.selected_files.is_empty() && ui.button("Clear selection").clicked() {
+              self.selected_files.clear();
+              self.decoded_shares.clear();
+            }
+          });
 
-        if !self.selected_svgs.is_empty() && ui.button("Clear selection").clicked() {
-          self.selected_svgs.clear();
-          self.decoded_shares.clear();
-        }
-      });
+          ui.add_space(GUI_MARGIN);
 
-      ui.add_space(GUI_MARGIN);
+          ui.group(|ui| {
+            ui.label("Password");
 
-      ui.group(|ui| {
-        ui.horizontal(|ui| {
-          ui.label("Password");
+            ui.add(egui::TextEdit::singleline(&mut self.password).password(!self.show_password));
 
-          ui.add(egui::TextEdit::singleline(&mut self.password).password(!self.show_password));
+            let icon = if self.show_password { "Hide password" } else { "Show password" };
 
-          let icon = if self.show_password { "Hide" } else { "Show" };
+            if ui.button(icon).clicked() {
+              self.show_password = !self.show_password;
+            }
 
-          if ui.button(icon).clicked() {
-            self.show_password = !self.show_password;
-          }
+            #[cfg(any(feature = "osk", feature = "eq-os"))]
+            self.keyboard.0.show(ui.ctx());
 
-          #[cfg(any(feature = "osk", feature = "eq-os"))]
-          self.keyboard.0.show(ui.ctx());
+            ui.set_width(ui.available_width());
+          });
 
-          ui.set_width(ui.available_width());
+          ui.add_space(GUI_MARGIN);
+
+          ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+              self.close_and_clear();
+            }
+
+            let can_attempt_load = !self.selected_files.is_empty() && !self.password.is_empty();
+            if ui.add_enabled(can_attempt_load, egui::Button::new("Load Wallet")).clicked()
+              && let Ok(_) = self.try_load_wallet(ctx)
+            {
+              self.close_and_clear()
+            }
+          });
         });
       });
-
-      ui.add_space(GUI_MARGIN);
-
-      ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-        if ui.button("Cancel").clicked() {
-          self.close_and_clear();
-        }
-
-        let can_attempt_load = !self.selected_svgs.is_empty() && !self.password.is_empty();
-        if ui.add_enabled(can_attempt_load, egui::Button::new("Load Wallet")).clicked()
-          && let Ok(_) = self.try_load_wallet(ctx)
-        {
-          self.close_and_clear()
-        }
-      });
-    });
   }
 
-  fn pick_svg_files(&mut self) {
+  fn pick_share_files(&mut self) {
     if let Some(paths) = rfd::FileDialog::new()
-      .add_filter("SVG", &["svg"])
-      .set_title("Select wallet file(s)")
+      .add_filter("eQ wallet", &["eQ", "eq"])
+      .add_filter("SVG share", &["svg"])
+      .add_filter("All supported", &["eQ", "eq", "svg"])
+      .set_title("Select wallet share file(s)")
       .pick_files()
     {
-      self.selected_svgs = paths.into_iter().map(|p| p.display().to_string()).collect();
+      self.selected_files = paths.into_iter().map(|p| p.display().to_string()).collect();
 
-      // TODO: Improve
-      let _ = self.decode_selected_svgs();
+      let _ = self.decode_selected_shares();
     }
   }
 
-  fn decode_selected_svgs(&mut self) -> FunctionOutput<()> {
+  fn decode_selected_shares(&mut self) -> FunctionOutput<()> {
     self.decoded_shares.clear();
 
-    for path in &self.selected_svgs {
-      match load_svg(path) {
-        Ok(share) => {
-          self.decoded_shares.push(share);
-        }
-        Err(err) => {
-          return Err(AppError::log(format!("Failed to decode SVG {}: {}", path, err)));
-        }
-      }
+    for path in &self.selected_files {
+      let share = load_share_file(path)?;
+      self.decoded_shares.push(share);
     }
 
     Ok(())
@@ -928,8 +992,11 @@ fn shamir_combine(
 pub fn encrypt_wallet(
   wallet: Zeroizing<CryptoWallet>,
   password: Zeroizing<String>,
-  pbkdf2_rounds: u32,
   kdf_choice: KdfChoice,
+  pbkdf2_rounds: u32,
+  argon2_iterations: u32,
+  argon2_memory_mb: u32,
+  argon2_parallelism: u32,
 ) -> FunctionOutput<Zeroizing<Vec<u8>>> {
   let rng = SystemRandom::new();
 
@@ -940,7 +1007,25 @@ pub fn encrypt_wallet(
   rng.fill(&mut nonce_bytes).map_err(|e| AppError::log(format!("RNG nonce: {e:?}")))?;
   let nonce = Nonce::assume_unique_for_key(nonce_bytes);
 
-  let file_key: Zeroizing<[u8; 32]> = derive_pbkdf2_key(&password, &salt, pbkdf2_rounds);
+  let kdf_params = match kdf_choice {
+    KdfChoice::Pbkdf2 => {
+      if pbkdf2_rounds == 0 {
+        return Err(AppError::log("PBKDF2 rounds must be > 0"));
+      }
+      KdfParams::Pbkdf2 { rounds: pbkdf2_rounds }
+    }
+    KdfChoice::Argon2id => {
+      let memory_kb = argon2_memory_mb.saturating_mul(1024);
+      validate_argon2_params(argon2_iterations, memory_kb, argon2_parallelism)?;
+      KdfParams::Argon2id {
+        iterations: argon2_iterations,
+        memory_kb,
+        parallelism: argon2_parallelism,
+      }
+    }
+  };
+
+  let file_key: Zeroizing<[u8; 32]> = derive_file_key(&password, &salt, &kdf_params)?;
   let payload: Zeroizing<Vec<u8>> = create_payload(&wallet)?;
 
   let unbound = UnboundKey::new(&AES_256_GCM, &file_key[..]).map_err(|err| AppError::log(format!("UnboundKey AES_256_GCM: {:?}", err)))?;
@@ -950,24 +1035,10 @@ pub fn encrypt_wallet(
   ciphertext.reserve(TAG_LEN);
 
   let payload_len = (NONCE_LEN + ciphertext.len() + TAG_LEN) as u32;
-
-  let kdf_params = match kdf_choice {
-    KdfChoice::Pbkdf2 => KdfParams::Pbkdf2 { rounds: pbkdf2_rounds },
-
-    #[cfg(feature = "dev")]
-    KdfChoice::Argon2id => KdfParams::Argon2id {
-      iterations: 3,
-      memory_kb: 64 * 1024,
-      parallelism: 4,
-    },
-    // _ => return Err(AppError::log("Unsupported KDF")),
-  };
-
   let kdf_id = kdf_params.kdf_id();
   let kdf_param_bytes = kdf_params.to_bytes();
 
-  let mut header: Vec<u8> =
-    Vec::with_capacity(WALLET_HEADER.len() + WALLET_VERSION as usize + WALLET_KDF_VERSION as usize + kdf_param_bytes.len() + SALT_LEN + 4);
+  let mut header: Vec<u8> = Vec::with_capacity(WALLET_HEADER.len() + 1 + 1 + 4 + kdf_param_bytes.len() + 4 + SALT_LEN + 4);
 
   header.extend_from_slice(WALLET_HEADER);
   header.push(WALLET_VERSION);
@@ -983,12 +1054,12 @@ pub fn encrypt_wallet(
     .seal_in_place_append_tag(nonce, aad, &mut *ciphertext)
     .map_err(|err| AppError::log(format!("AES-GCM seal failed: {:?}", err)))?;
 
-  let mut payload: Vec<u8> = Vec::with_capacity(header.len() + NONCE_LEN + ciphertext.len());
-  payload.extend_from_slice(&header);
-  payload.extend_from_slice(&nonce_bytes);
-  payload.extend_from_slice(&ciphertext);
+  let mut out: Vec<u8> = Vec::with_capacity(header.len() + NONCE_LEN + ciphertext.len());
+  out.extend_from_slice(&header);
+  out.extend_from_slice(&nonce_bytes);
+  out.extend_from_slice(&ciphertext);
 
-  Ok(Zeroizing::new(payload))
+  Ok(Zeroizing::new(out))
 }
 
 pub fn decrypt_wallet(
@@ -1012,8 +1083,8 @@ pub fn decrypt_wallet(
   offset += 1;
 
   let kdf_id = file[offset];
-  if kdf_id != WALLET_KDF_VERSION {
-    return Err(AppError::log("Unsupported KDF ID"));
+  if kdf_id != KDF_ID_PBKDF2 && kdf_id != KDF_ID_ARGON2ID {
+    return Err(AppError::log(format!("Unsupported KDF ID: {kdf_id}")));
   }
   offset += 1;
 
@@ -1027,7 +1098,6 @@ pub fn decrypt_wallet(
       return Err(AppError::log(format!("Failed to parse KDF parameter length: {:?}", err)));
     }
   };
-
   offset += 4;
 
   if file.len() < offset + kdf_param_len {
@@ -1037,80 +1107,116 @@ pub fn decrypt_wallet(
   let kdf_params = KdfParams::parse(kdf_id, kdf_param_bytes).map_err(|e| AppError::log(format!("KDF parse error: {e}")))?;
   offset += kdf_param_len;
 
-  match kdf_params {
-    KdfParams::Pbkdf2 { rounds } => {
-      if kdf_param_len != 4 {
-        return Err(AppError::log("PBKDF2 param length must be 4"));
-      }
-
-      if file.len() < offset + 4 {
-        return Err(AppError::log("Missing salt length"));
-      }
-
-      let salt_len = match file[offset..offset + 4].try_into() {
-        Ok(bytes) => u32::from_le_bytes(bytes) as usize,
-        Err(err) => {
-          return Err(AppError::log(format!("Failed to parse salt length: {:?}", err)));
-        }
-      };
-
-      offset += 4;
-
-      if file.len() < offset + salt_len {
-        return Err(AppError::log("Truncated salt"));
-      }
-      let salt = &file[offset..offset + salt_len];
-      offset += salt_len;
-
-      if file.len() < offset + 4 {
-        return Err(AppError::log("Missing payload length"));
-      }
-
-      let payload_len = match file[offset..offset + 4].try_into() {
-        Ok(bytes) => u32::from_le_bytes(bytes) as usize,
-        Err(err) => {
-          return Err(AppError::log(format!("Failed to parse payload length: {:?}", err)));
-        }
-      };
-
-      let payload_len_offset = offset;
-      offset += 4;
-
-      if file.len() < offset + payload_len {
-        return Err(AppError::log("Truncated payload"));
-      }
-      if payload_len < 12 + 16 {
-        return Err(AppError::log("Payload too short"));
-      }
-
-      let payload_start = offset;
-      let payload = &file[payload_start..payload_start + payload_len];
-      let nonce_bytes = &payload[0..12];
-      let ct_with_tag = &payload[12..];
-
-      let key_bytes: Zeroizing<[u8; 32]> = derive_pbkdf2_key(&password, salt, rounds);
-
-      let unbound = UnboundKey::new(&AES_256_GCM, &key_bytes[..]).map_err(|_| AppError::log("UnboundKey AES_256_GCM"))?;
-      let key = LessSafeKey::new(unbound);
-      let nonce = Nonce::try_assume_unique_for_key(nonce_bytes).map_err(|_| AppError::log("Nonce size"))?;
-
-      let aad = Aad::from(&file[..payload_len_offset + 4]);
-
-      let mut buf = ct_with_tag.to_vec();
-      let plaintext = key
-        .open_in_place(nonce, aad, &mut buf)
-        .map_err(|_| AppError::log("AES-GCM open failed"))?;
-
-      Ok(Zeroizing::new(plaintext.to_vec()))
-    }
-
-    #[cfg(feature = "dev")]
-    KdfParams::Argon2id { .. } => Err(AppError::log("Argon2id not yet supported")),
+  if file.len() < offset + 4 {
+    return Err(AppError::log("Missing salt length"));
   }
+  let salt_len = match file[offset..offset + 4].try_into() {
+    Ok(bytes) => u32::from_le_bytes(bytes) as usize,
+    Err(err) => {
+      return Err(AppError::log(format!("Failed to parse salt length: {:?}", err)));
+    }
+  };
+  offset += 4;
+
+  if salt_len != SALT_LEN {
+    return Err(AppError::log(format!("Unexpected salt length {} (expected {})", salt_len, SALT_LEN)));
+  }
+  if file.len() < offset + salt_len {
+    return Err(AppError::log("Truncated salt"));
+  }
+  let salt = &file[offset..offset + salt_len];
+  offset += salt_len;
+
+  if file.len() < offset + 4 {
+    return Err(AppError::log("Missing payload length"));
+  }
+  let payload_len = match file[offset..offset + 4].try_into() {
+    Ok(bytes) => u32::from_le_bytes(bytes) as usize,
+    Err(err) => {
+      return Err(AppError::log(format!("Failed to parse payload length: {:?}", err)));
+    }
+  };
+  let payload_len_offset = offset;
+  offset += 4;
+
+  if file.len() < offset + payload_len {
+    return Err(AppError::log("Truncated payload"));
+  }
+  if payload_len < NONCE_LEN + TAG_LEN {
+    return Err(AppError::log("Payload too short"));
+  }
+
+  let payload = &file[offset..offset + payload_len];
+  let nonce_bytes = &payload[0..NONCE_LEN];
+  let ct_with_tag = &payload[NONCE_LEN..];
+
+  let key_bytes: Zeroizing<[u8; 32]> = derive_file_key(&password, salt, &kdf_params)?;
+
+  let unbound = UnboundKey::new(&AES_256_GCM, &key_bytes[..]).map_err(|_| AppError::log("UnboundKey AES_256_GCM"))?;
+  let key = LessSafeKey::new(unbound);
+  let nonce = Nonce::try_assume_unique_for_key(nonce_bytes).map_err(|_| AppError::log("Nonce size"))?;
+  let aad = Aad::from(&file[..payload_len_offset + 4]);
+
+  let mut buf = ct_with_tag.to_vec();
+  let plaintext = key
+    .open_in_place(nonce, aad, &mut buf)
+    .map_err(|_| AppError::log("AES-GCM open failed (wrong password or corrupted file)"))?;
+
+  Ok(Zeroizing::new(plaintext.to_vec()))
 }
 
-// SECTION: SVG
-// -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
+fn write_eq_share(
+  path: &Path,
+  share: &[u8],
+) -> FunctionOutput<()> {
+  if share.is_empty() {
+    return Err(AppError::log("Refusing to write empty .eQ share".to_string()));
+  }
+
+  let mut options = OpenOptions::new();
+  options.write(true).create(true).truncate(true);
+
+  // Restrict permissions on Unix: owner read/write only.
+  #[cfg(unix)]
+  options.mode(0o600);
+
+  let mut file = options
+    .open(path)
+    .map_err(|e| AppError::log(format!("Failed to create .eQ file {:?}: {:?}", path, e)))?;
+
+  file
+    .write_all(share)
+    .map_err(|e| AppError::log(format!("Failed to write .eQ file {:?}: {:?}", path, e)))?;
+
+  file
+    .sync_all()
+    .map_err(|e| AppError::log(format!("Failed to sync .eQ file {:?}: {:?}", path, e)))?;
+
+  Ok(())
+}
+
+fn load_eq_share(path: &str) -> FunctionOutput<Vec<u8>> {
+  let bytes = std::fs::read(path).map_err(|e| AppError::log(format!("Failed to read .eQ file {}: {:?}", path, e)))?;
+
+  if bytes.is_empty() {
+    return Err(AppError::log(format!("Empty .eQ file: {}", path)));
+  }
+
+  Ok(bytes)
+}
+
+fn load_share_file(path: &str) -> FunctionOutput<Vec<u8>> {
+  let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+
+  match ext.as_str() {
+    "eq" => load_eq_share(path),
+    "svg" => load_svg(path),
+    other => Err(AppError::log(format!(
+      "Unsupported wallet share extension '.{}' for {} (expected .eQ or .svg)",
+      other, path
+    ))),
+  }
+}
 
 fn create_svg(
   share: Zeroizing<Vec<u8>>,
@@ -1485,6 +1591,47 @@ fn derive_pbkdf2_key(
   );
 
   key
+}
+
+fn derive_argon2id_key(
+  password: &Zeroizing<String>,
+  salt: &[u8],
+  iterations: u32,
+  memory_kb: u32,
+  parallelism: u32,
+) -> FunctionOutput<Zeroizing<[u8; 32]>> {
+  validate_argon2_params(iterations, memory_kb, parallelism)?;
+
+  if salt.len() < 8 {
+    return Err(AppError::log("Argon2id salt must be at least 8 bytes"));
+  }
+
+  let params =
+    Argon2Params::new(memory_kb, iterations, parallelism, Some(32)).map_err(|e| AppError::log(format!("Invalid Argon2id params: {:?}", e)))?;
+
+  let argon2 = Argon2::new(Algorithm::Argon2id, Argon2Version::V0x13, params);
+
+  let mut key: Zeroizing<[u8; 32]> = Zeroizing::new([0u8; 32]);
+  argon2
+    .hash_password_into(password.as_bytes(), salt, &mut key[..])
+    .map_err(|e| AppError::log(format!("Argon2id derivation failed: {:?}", e)))?;
+
+  Ok(key)
+}
+
+fn derive_file_key(
+  password: &Zeroizing<String>,
+  salt: &[u8],
+  kdf_params: &KdfParams,
+) -> FunctionOutput<Zeroizing<[u8; 32]>> {
+  match *kdf_params {
+    KdfParams::Pbkdf2 { rounds } => Ok(derive_pbkdf2_key(password, salt, rounds)),
+    KdfParams::Argon2id {
+      iterations,
+      memory_kb,
+      parallelism,
+    } => derive_argon2id_key(password, salt, iterations, memory_kb, parallelism),
+  }
 }
 
 #[derive(Zeroize, ZeroizeOnDrop, Debug, Clone, Default)]

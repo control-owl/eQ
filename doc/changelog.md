@@ -1,3 +1,11 @@
+# version 1.7.0
+- save wallet as AES-256-GCM encrypted file
+- new wallet encryption: Argon2id
+
+
+---
+
+
 # version 1.6.0
 - new: multi entropy combined from:
     - RNG

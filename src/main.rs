@@ -1,5 +1,5 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "OWL LICENSE 1.0"
+// license = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl. All rights reserved."
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -332,7 +332,7 @@ impl ExtraWalletData {
 
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
-#[derive(Debug, Clone, Default, Zeroize, ZeroizeOnDrop)]
+#[derive(Debug, Clone, Default, Zeroize, ZeroizeOnDrop, PartialEq)]
 pub enum MnemonicLanguage {
   #[default]
   English,
@@ -693,7 +693,7 @@ impl EgoQuantum {
 
         if ui.add_enabled(true, egui::Button::new("Open")).on_disabled_hover_text(&devel).on_hover_text("Open wallet from file").clicked() {
           self.gui.open_dialog.password.clear();
-          self.gui.open_dialog.selected_svgs.clear();
+          self.gui.open_dialog.selected_files.clear();
 
           self.gui.open_dialog.open = true;
         }

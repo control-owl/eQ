@@ -1,6 +1,6 @@
 # Welcome to eQ
 
-eQ is a high-performance, privacy-focused key generator designed for users who want full control over their cryptographic keys. 
+eQ is a privacy-focused key generator designed for users who want full control over their cryptographic keys. 
 It supports **+290** coins, follows all major industry standards, and gives you complete transparency over every step of the key-generation process.
 
 All sensitive operations-entropy generation, mnemonic creation, seed derivation, and key generation-are performed **locally on your machine**. 
@@ -8,6 +8,7 @@ No network connection is required. Completely offline solution.
 
 
 ---
+
 
 ## What is eQ?
 
@@ -22,6 +23,7 @@ The application is built in Rust and uses modern cryptographic libraries to ensu
 
 
 ---
+
 
 ## Key Features
 
@@ -40,13 +42,13 @@ The application is built in Rust and uses modern cryptographic libraries to ensu
 
 ### Encrypted SVG Wallet Files
 
-Wallets are saved as **encrypted SVG images**, allowing:
+Wallets are saved as **encrypted** file or SVG image, allowing:
 
 - portable backups 
 - visual identification 
 - encrypted storage without exposing sensitive data
 
-Example wallet file:
+Example wallet SVG file:
 
 ![Test Wallet File](doc/attachments/test-wallet-file.png)
 
@@ -68,6 +70,8 @@ eQ supports:
 
 
 ---
+
+
 ## Air-Gapped Version: eQ-OS
 
 For users who want maximum isolation, consider: [eQ-OS](https://github.com/control-owl/eQ-OS) 
@@ -83,6 +87,7 @@ Perfect for long-term cold storage and high-security setups.
 
 
 ---
+
 
 ## More Information
 

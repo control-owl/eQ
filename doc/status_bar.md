@@ -44,6 +44,13 @@ From a security perspective, local RNG is deterministic only in the sense that i
 
 ---
 
+#### MULTI
+
+Multi combines RNG + Jitter + your mouse movement into a multi-entropy source.
+Check more on **Multi-entropy** section.
+
+---
+
 
 #### File (In Development)
 

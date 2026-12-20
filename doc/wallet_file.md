@@ -7,12 +7,18 @@
 | Encoding               | Binary        |
 | Integer byte order     | Little-endian |
 | Encryption             | AES-256-GCM   |
-
+| Supported KDFs         | PBKDF2-HMAC-SHA512 (id 1), Argon2id (id 2) |
 
 This document specifies the binary format of a wallet file produced by the `encrypt_wallet` function. 
-The format is designed to be self-describing, forward-compatible, and resistant to tampering. 
-All offsets described in this document are zero-based and inclusive. 
 
+The same ciphertext is used for:
+
+- **`.eQ` files** - raw encrypted share bytes written to disk
+- **SVG shares** - the same bytes embedded as pixel colour data
+
+Shamir’s Secret Sharing, when enabled, splits this ciphertext into multiple shares; each share is stored as its own `.eQ` or `.svg` file.
+
+The format is self-describing and forward-compatible for new KDFs via the KDF ID and length-prefixed parameter block. All offsets in this document are zero-based.
 
 ---
 
@@ -25,9 +31,9 @@ A wallet file consists of two main parts:
 
 The header is used as **Additional Authenticated Data (AAD)** during encryption.
 
-- All variable-length fields are explicitly length-prefixed
-- The format is forward-compatible by design
-- Header authentication prevents parameter tampering and downgrade attacks
+- All variable-length fields are length-prefixed
+- Header authentication prevents parameter tampering and KDF downgrade attacks
+- New KDFs are added by defining a new KDF ID and parameter layout
 
 
 ---
@@ -38,7 +44,7 @@ The header is used as **Additional Authenticated Data (AAD)** during encryption.
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ Header                │ 2 bytes  │ offset 0 .. 1           │
+│ Magic                 │ 2 bytes  │ offset 0 .. 1           │
 ├────────────────────────────────────────────────────────────┤
 │ Wallet Version        │ 1 byte   │ offset 2                │
 ├────────────────────────────────────────────────────────────┤
@@ -55,51 +61,74 @@ The header is used as **Additional Authenticated Data (AAD)** during encryption.
 └────────────────────────────────────────────────────────────┘
 ```
 
-
 ---
 
-### Wallet Header Fields:
+### Wallet Header Fields
 
-#### Header (2 bytes)
-A fixed byte sequence `eq` identifying the file as a wallet container.
+#### Magic (2 bytes)
+
+Fixed sequence **`eQ`** (`0x65 0x51`) identifying an eQ wallet container.
 
 #### Wallet Version (1 byte)
-Specifies the wallet file format version.
-Current version: `1`
+
+Wallet **container** format version.  
+Current value: **`1`**
 
 #### KDF ID (1 byte)
-Identifies the key-derivation function whose parameters are stored in the file.
-Current version: `1`
 
-**Note:** The current implementation always derives the encryption key using **PBKDF2**, regardless of the serialized KDF ID.
+Identifies the key-derivation function. The encryption key is always derived with the algorithm named by this field (there is no override).
 
-#### KDF Parameter Length (4 bytes)
-Length of the serialized KDF parameter block in bytes.
+| ID | Algorithm | Parameter block size |
+| -- | --------- | -------------------- |
+| `1` | PBKDF2-HMAC-SHA512 (32-byte key) | 4 bytes |
+| `2` | Argon2id (32-byte key) | 12 bytes |
+
+#### KDF Parameter Length (4 bytes, LE)
+
+Length `X` of the serialized KDF parameter block.
 
 #### KDF Parameter Data (X bytes)
-Serialized parameters required by the selected KDF
-(e.g. PBKDF2 iteration count).
 
-#### Salt Length (4 bytes)
-Length of the salt used for key derivation.
+##### KDF ID 1 - PBKDF2
+
+| Offset in block | Size | Field |
+| --------------- | ---- | ----- |
+| 0 | 4 | Iteration count (u32 LE), must be > 0 |
+
+##### KDF ID 2 - Argon2id
+
+| Offset in block | Size | Field |
+| --------------- | ---- | ----- |
+| 0 | 4 | Iterations / time cost `t` (u32 LE) |
+| 4 | 4 | Memory cost in **KiB** `m` (u32 LE) |
+| 8 | 4 | Parallelism `p` (u32 LE) |
+
+
+#### Salt Length (4 bytes, LE)
+
+Length `S` of the salt. Current implementation always uses **`S = 32`**.
 
 #### Salt (S bytes)
-Random salt input to the key-derivation function.
-The current implementation uses a 32-byte salt.
 
-#### Payload Length (4 bytes)
-Total length of the encrypted payload data, defined as:
+Cryptographically random salt for the KDF.
+
+#### Payload Length (4 bytes, LE)
+
+Total length of the encrypted payload section:
 
 ```
 payload_length = nonce_length + ciphertext_length + tag_length
+               = 12 + ciphertext_length + 16
 ```
 
 #### Nonce (12 bytes)
-Random AES-GCM nonce generated per wallet encryption.
+
+Random AES-256-GCM nonce, unique per encryption.
 
 #### Ciphertext + Authentication Tag (Y bytes)
-AES-256-GCM encrypted payload followed by the authentication tag.
 
+AES-256-GCM sealed plaintext (wallet payload) followed by the 16-byte authentication tag.  
+`Y = payload_length - 12`.
 
 ---
 
@@ -107,9 +136,11 @@ AES-256-GCM encrypted payload followed by the authentication tag.
 
 ## Version 1
 
+Plaintext structure before AES-GCM encryption (`create_payload` / `parse_payload`):
+
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ Payload version       │ 1 byte │ offset 0                     │
+│ Payload version       │ 1 byte  │ offset 0                    │
 ├───────────────────────────────────────────────────────────────┤
 │ Full entropy length   │ 4 bytes │ offset 1 .. 4               │
 │ Full entropy data     │ E bytes │ offset 5 .. 5+E-1           │
@@ -120,39 +151,36 @@ AES-256-GCM encrypted payload followed by the authentication tag.
 │ Mnemonic pass length  │ 2 bytes │ offset 7+E+D .. 8+E+D       │
 │ Mnemonic pass data    │ P bytes │ offset 9+E+D .. 8+E+D+P     │
 ├───────────────────────────────────────────────────────────────┤
-│ BIP                   │ 4 bytes │ offset 9+E+D+P .. 12+E+D+P  │
+│ BIP / purpose         │ 4 bytes │ offset 9+E+D+P .. 12+E+D+P  │
 ├───────────────────────────────────────────────────────────────┤
 │ Last index            │ 4 bytes │ offset 13+E+D+P .. 16+E+D+P │
 └───────────────────────────────────────────────────────────────┘
 ```
 
-### Payload Field Descriptions:
+### Payload Field Descriptions
 
 #### Payload Version (1 byte)
-Specifies the payload structure version.  
-Current version: `1`
 
-#### Full Entropy Length (4 bytes)
-Length of the full entropy in bytes.
+Payload structure version. Current value: **`1`**.  
+Independent of the outer wallet version.
 
-#### Full Entropy Data (E bytes)
-Cryptographically secure entropy used as the root for wallet key material.
+#### Full Entropy Length (4 bytes, LE) + Data (E bytes)
 
-#### Mnemonic Dictionary Length (2 bytes)
-Length of the mnemonic dictionary identifier.
+UTF-8 (or raw) full entropy string used as the root secret material.
 
-#### Mnemonic Dictionary Data (D bytes)
-Language of the mnemonic word list.
+#### Mnemonic Dictionary Length (2 bytes, LE) + Data (D bytes)
 
-#### Mnemonic Passphrase Length (2 bytes)
-Length of the mnemonic passphrase.
+Language / word-list identifier (display name bytes).
 
-#### Mnemonic Passphrase Data (P bytes)
-Mnemonic passphrase associated with the wallet generation.
+#### Mnemonic Passphrase Length (2 bytes, LE) + Data (P bytes)
 
-#### BIP (4 bytes)
-BIP used when wallet was generated.
+Optional BIP39 passphrase (may be empty).
 
-#### Last Index (4 bytes)
-Last derived index used by the wallet.
-Determine how many addresses to generate when wallet is open.
+#### BIP / purpose (4 bytes, LE)
+
+Derivation purpose (e.g. BIP path purpose value stored by the wallet).
+
+#### Last Index (4 bytes, LE)
+
+Last derived address index; controls how many addresses to regenerate on open.
+

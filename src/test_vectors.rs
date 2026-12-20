@@ -1,5 +1,5 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "OWL LICENSE 1.0"
+// license = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl. All rights reserved."
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 //                              Helper functions
@@ -980,57 +980,210 @@ fn test_cardano_address() {
 fn check_wallet_save_open_function() {
   use super::*;
   use crate::{CryptoWallet, Zeroizing, keys};
+  use shamir_share::{Config, ShamirShare, Share};
   use std::cell::RefCell;
   use std::rc::Rc;
 
-  let wallet_name = "Test";
-  let wallet_file = format!("{}-1.svg", wallet_name);
+  const PASSWORD: &str = "TestPassword!";
+  const WALLET_NAME: &str = "TestWallet";
+  const SSS_TOTAL: u8 = 5;
+  const SSS_THRESHOLD: u8 = 3;
 
-  let mut new_wallet: CryptoWallet = CryptoWallet::new();
-  let mut save_wallet: crypt::SaveWalletDialog = crypt::SaveWalletDialog::new();
-  let mut open_wallet = crypt::OpenWalletDialog::new();
+  // --- helpers ---
 
+  fn cleanup(paths: &[String]) {
+    for p in paths {
+      let _ = std::fs::remove_file(p);
+    }
+  }
+
+  fn assert_payload_matches(
+    payload: &crypt::WalletPayload,
+    original: &CryptoWallet,
+  ) {
+    assert_eq!(
+      payload.seed_secret.full_entropy,
+      original.seed_secret.full_entropy.clone(),
+      "full_entropy mismatch"
+    );
+    assert_eq!(
+      payload.seed_secret.mnemonic_passphrase,
+      original.seed_secret.mnemonic_passphrase.clone(),
+      "mnemonic_passphrase mismatch"
+    );
+    assert_eq!(
+      payload.seed_secret.mnemonic_dictionary,
+      original.seed_secret.mnemonic_dictionary.clone(),
+      "mnemonic_dictionary mismatch"
+    );
+    // TODO: assert addresses / private keys once exposed on WalletPayload
+  }
+
+  /// Load share bytes from .svg or .eQ (mirrors production load_share_file).
+  fn load_share_bytes(path: &str) -> Vec<u8> {
+    let ext = std::path::Path::new(path)
+      .extension()
+      .and_then(|e| e.to_str())
+      .unwrap_or("")
+      .to_ascii_lowercase();
+
+    match ext.as_str() {
+      "svg" => crypt::load_svg(path).expect("load_svg failed"),
+      "eq" => std::fs::read(path).expect("read .eQ failed"),
+      other => panic!("unsupported extension: {other}"),
+    }
+  }
+
+  /// Reconstruct ciphertext from Shamir share files (same rules as OpenWalletDialog).
+  fn combine_shares(paths: &[String]) -> Zeroizing<Vec<u8>> {
+    assert!(paths.len() >= SSS_THRESHOLD as usize, "need at least {SSS_THRESHOLD} shares");
+
+    let share_bytes: Vec<Vec<u8>> = paths.iter().map(|p| load_share_bytes(p)).collect();
+    let n = share_bytes.len() as u8;
+    let config = Config::new().with_integrity_check(false).with_compression(false);
+
+    let shares: Vec<Share> = share_bytes
+      .iter()
+      .map(|b| {
+        assert!(!b.is_empty(), "empty share");
+        Share {
+          index: b[0],
+          data: b[1..].to_vec(),
+          threshold: n,
+          total_shares: n,
+          integrity_check: config.integrity_check,
+          compression: config.compression,
+        }
+      })
+      .collect();
+
+    Zeroizing::new(ShamirShare::reconstruct(&shares).expect("Shamir reconstruct failed"))
+  }
+
+  fn decrypt_and_check(
+    password: &str,
+    ciphertext: &[u8],
+    original: &CryptoWallet,
+  ) {
+    let data = crypt::decrypt_wallet(Zeroizing::new(password.to_string()), ciphertext).expect("decrypt_wallet failed");
+    let payload = crypt::parse_payload(data).expect("parse_payload failed");
+    assert_payload_matches(&payload, original);
+  }
+
+  fn configure_save(
+    save: &mut crypt::SaveWalletDialog,
+    wallet: &Rc<RefCell<Zeroizing<CryptoWallet>>>,
+    use_svg: bool,
+    use_sss: bool,
+    total: u8,
+    threshold: u8,
+  ) {
+    *save = crypt::SaveWalletDialog::new();
+    save.wallet_to_save = Some(Rc::clone(wallet));
+    save.password = PASSWORD.to_string();
+    save.password_confirm = PASSWORD.to_string();
+    save.wallet_name = WALLET_NAME.to_string();
+    save.direct_save = true;
+    save.save_location = Some(String::new()); // cwd
+    save.use_svg = use_svg;
+    save.use_sss = use_sss;
+    save.total_images = total;
+    save.threshold = threshold;
+    // leave default KDF (PBKDF2); change to Argon2id here if you want that path tested too
+  }
+
+  fn expected_paths(
+    ext: &str,
+    count: u8,
+  ) -> Vec<String> {
+    (1..=count).map(|i| format!("{WALLET_NAME}-{i}.{ext}")).collect()
+  }
+
+  // --- generate a real wallet once ---
+
+  let mut new_wallet = CryptoWallet::new();
   new_wallet.wallet_gen_state = WalletGenState::ReadyToGenerate;
 
-  let _ = keys::generate_seed(&mut new_wallet, Zeroizing::new(String::from("RNG")));
-  let _ = keys::generate_secp256k1_master_keys(&mut new_wallet);
-  let _ = keys::generate_secp256k1_child_keys(&mut new_wallet);
-  let _ = keys::generate_ed25519_master_keys(&mut new_wallet);
-  let _ = keys::generate_ed25519_child_keys(&mut new_wallet);
-  let _ = keys::generate_addresses_for_all_coins(&mut new_wallet);
+  keys::generate_seed(&mut new_wallet, Zeroizing::new(String::from("RNG"))).expect("generate_seed");
+
+  keys::generate_secp256k1_master_keys(&mut new_wallet).expect("secp master");
+  keys::generate_secp256k1_child_keys(&mut new_wallet).expect("secp child");
+
+  keys::generate_ed25519_master_keys(&mut new_wallet).expect("ed25519 master");
+  keys::generate_ed25519_child_keys(&mut new_wallet).expect("ed25519 child");
+
+  keys::generate_sr25519_master_keys(&mut new_wallet).expect("sr25519 master");
+  keys::generate_sr25519_child_keys(&mut new_wallet).expect("sr25519 child");
+
+  keys::generate_addresses_for_all_coins(&mut new_wallet).expect("addresses");
+
+  assert!(!new_wallet.addresses_by_coin.0.is_empty(), "wallet must have addresses to save");
 
   let wrapped: Rc<RefCell<Zeroizing<CryptoWallet>>> = Rc::new(RefCell::new(Zeroizing::new(new_wallet.clone())));
 
-  save_wallet.wallet_to_save = Some(wrapped);
-  save_wallet.password = String::from(wallet_name);
-  save_wallet.wallet_name = String::from(wallet_name);
-  save_wallet.direct_save = true;
-  save_wallet.save_location = None;
+  let mut save_wallet = crypt::SaveWalletDialog::new();
+  let mut all_files: Vec<String> = Vec::new();
 
-  let _ = crypt::SaveWalletDialog::save_wallet(&mut save_wallet);
+  // =====================================================================
+  // 1) Single-file SVG
+  // =====================================================================
+  {
+    configure_save(&mut save_wallet, &wrapped, true, false, 1, 1);
+    save_wallet.save_wallet().expect("save single SVG");
 
-  open_wallet.selected_svgs = [wallet_file.clone()].to_vec();
-  let decoded_svg = crypt::load_svg(&wallet_file).unwrap();
+    let paths = expected_paths("svg", 1);
+    all_files.extend(paths.clone());
 
-  let data: Zeroizing<Vec<u8>> = crypt::decrypt_wallet(Zeroizing::new(String::from("Test")), &decoded_svg).unwrap();
+    let decoded = load_share_bytes(&paths[0]);
+    decrypt_and_check(PASSWORD, &decoded, &new_wallet);
+  }
 
-  let payload: crypt::WalletPayload = crypt::parse_payload(data).unwrap();
+  // =====================================================================
+  // 2) Single-file .eQ
+  // =====================================================================
+  {
+    configure_save(&mut save_wallet, &wrapped, false, false, 1, 1);
+    save_wallet.save_wallet().expect("save single eQ");
 
-  assert_eq!(payload.seed_secret.full_entropy, new_wallet.seed_secret.full_entropy.clone());
+    let paths = expected_paths("eQ", 1);
+    all_files.extend(paths.clone());
 
-  assert_eq!(
-    payload.seed_secret.mnemonic_passphrase,
-    new_wallet.seed_secret.mnemonic_passphrase.clone()
-  );
+    let decoded = load_share_bytes(&paths[0]);
+    decrypt_and_check(PASSWORD, &decoded, &new_wallet);
+  }
 
-  assert_eq!(
-    payload.seed_secret.mnemonic_passphrase,
-    new_wallet.seed_secret.mnemonic_passphrase.clone()
-  );
+  // =====================================================================
+  // 3) Shamir SSS: 3-of-5 SVG shares (load with only threshold shares)
+  // =====================================================================
+  {
+    configure_save(&mut save_wallet, &wrapped, true, true, SSS_TOTAL, SSS_THRESHOLD);
+    save_wallet.save_wallet().expect("save Shamir SVG");
 
-  // TODO: Add more checks, at least address and private key!
+    let paths = expected_paths("svg", SSS_TOTAL);
+    all_files.extend(paths.clone());
 
-  let _ = std::fs::remove_file(wallet_file);
+    // Use only the first `threshold` shares (not all 5)
+    let subset: Vec<String> = paths.into_iter().take(SSS_THRESHOLD as usize).collect();
+    let combined = combine_shares(&subset);
+    decrypt_and_check(PASSWORD, &combined, &new_wallet);
+  }
+
+  // =====================================================================
+  // 4) Shamir SSS: 3-of-5 .eQ shares
+  // =====================================================================
+  {
+    configure_save(&mut save_wallet, &wrapped, false, true, SSS_TOTAL, SSS_THRESHOLD);
+    save_wallet.save_wallet().expect("save Shamir eQ");
+
+    let paths = expected_paths("eQ", SSS_TOTAL);
+    all_files.extend(paths.clone());
+
+    let subset: Vec<String> = paths.into_iter().take(SSS_THRESHOLD as usize).collect();
+    let combined = combine_shares(&subset);
+    decrypt_and_check(PASSWORD, &combined, &new_wallet);
+  }
+
+  cleanup(&all_files);
 }
 
 //                                 Other test

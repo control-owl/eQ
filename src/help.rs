@@ -1,5 +1,5 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "OWL LICENSE 1.0"
+// license = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl. All rights reserved."
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 use egui::Ui;
@@ -34,6 +34,7 @@ enum HelpSection {
   #[default]
   Overview,
   KeyGeneration,
+  MultiEntropy,
   StatusBar,
   WalletFile,
   SupportedCoins,
@@ -46,6 +47,7 @@ impl HelpSection {
     match self {
       HelpSection::Overview => "Overview",
       HelpSection::KeyGeneration => "Key Generation",
+      HelpSection::MultiEntropy => "Multi-entropy",
       HelpSection::StatusBar => "Status Bar",
       HelpSection::WalletFile => "Wallet File",
       HelpSection::SupportedCoins => "Supported Coins",
@@ -58,6 +60,7 @@ impl HelpSection {
     match self {
       HelpSection::Overview => "overview.md",
       HelpSection::KeyGeneration => "key_generation.md",
+      HelpSection::MultiEntropy => "multi_entropy.md",
       HelpSection::StatusBar => "status_bar.md",
       HelpSection::WalletFile => "wallet_file.md",
       HelpSection::SupportedCoins => "supported_coins.md",
@@ -128,6 +131,7 @@ impl HelpWindow {
     let sections = [
       HelpSection::Overview,
       HelpSection::KeyGeneration,
+      HelpSection::MultiEntropy,
       HelpSection::StatusBar,
       HelpSection::WalletFile,
       HelpSection::SupportedCoins,

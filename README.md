@@ -8,19 +8,15 @@
 ## Info
 
 ```
- ▄▄▄▄▄▄▄▄▄▄▄   ▄▄▄▄▄▄▄▄▄▄▄ 
-█░░░░░░░░░░░█ █░░░░░░░░░░░█
-█░█▀▀▀▀▀▀▀▀▀  █░█▀▀▀▀▀▀▀█░█
-█░█           █░█       █░█
-█░█▄▄▄▄▄▄▄▄▄  █░█       █░█
-█░░░░░░░░░░░█ █░█       █░█
-█░█▀▀▀▀▀▀▀▀▀  █░█▄▄▄▄▄▄▄█░█
-█░█           █░░░░░░░░░░░█
-█░█▄▄▄▄▄▄▄▄▄  ▀▀▀▀▀▀█░█▀▀ 
-█░░░░░░░░░░░█        █░█  
- ▀▀▀▀▀▀▀▀▀▀▀          ▀   
-OWL LICENSE 1.0
-Control Owl [2023-2026]
+███████╗ ██████╗
+██╔════╝██╔═══██╗
+█████╗  ██║   ██║
+██╔══╝  ██║▄▄ ██║
+███████╗╚██████╔╝
+╚══════╝ ╚══▀▀═╝
+OWL License 1.0
+Copyright (c) 2023-2026 Control Owl
+All rights reserved
 ```
 
 **eQ** is a **fast security-focused offline crypto key generator** built with **Rust** and **egui**. It provides fast, deterministic, and zero-dependency key generation for **293 cryptocurrencies**.
@@ -34,7 +30,8 @@ This is the second generation of our key generator, following [QR2M](https://git
 ### **Security-first design**
 
 - Full **zeroization** of sensitive data
-- Wallets stored as **AES-256-GCM encrypted SVG images**
+- Wallets stored as encrypted files with **Argon2id** or **AES-256-GCM**
+- Wallet saved as `.eQ` or `.svg` file
 - Optional **Shamir’s Secret Sharing** for multi-share wallet splitting
 - No external dependencies during key generation
 - Offline, no need for internet connection
@@ -92,7 +89,7 @@ See the [![License](https://img.shields.io/badge/license-OWL--1.0-blue)](./LICEN
 - **Ultra-fast performance** powered by Rust
 - **Minimalistic UI** built with egui
 - **Cross-platform** support: Windows, Linux, macOS
-- Supports **secp256k1** and **ed25519** elliptic curve coins
+- Supports **secp256k1**, **ed25519**, **sr25519** and **bip32-ed25519** elliptic curve coins
 - [Zeroizing](https://en.wikipedia.org/wiki/Zeroisation) of all secrets
 - Wallet saved as **AES_256_GCM encrypted SVG image**
 - Optional [Shamir's secret sharing](https://en.wikipedia.org/wiki/Shamir%27s_secret_sharing) for secure wallet splitting
@@ -147,17 +144,17 @@ cargo run --release
 
 ## Screenshots
 
-### Light theme
-<img src="./.github/preview/latest-light.png" alt="Light theme" width="800">
+### Latest preview
+<img src="./.github/preview/latest.png" alt="Latest preview" width="800">
 
-### Dark theme
-<img src="./.github/preview/latest-dark.png" alt="Dark theme" width="800">
+### Wallet overview
+<img src="./.github/preview/latest-coins.png" alt="Wallet overview" width="800">
 
-### On-screen keyboard
-<img src="./.github/preview/latest-keyboard.png" alt="On-screen keyboard" width="800">
+### Save & Open wallet
+<img src="./.github/preview/latest-save-open.png" alt="Save & Open wallet" width="800">
 
-### Sample wallet file
-<img src="./.github/preview/test-wallet.svg" alt="Test wallet" width="250">
+### Sample wallet SVG file
+<img src="./.github/preview/test-wallet.svg" alt="Test SVG wallet" width="250">
 
 ---
 

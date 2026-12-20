@@ -1,12 +1,11 @@
 # authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-# license = "OWL LICENSE 1.0"
-
+# license = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl. All rights reserved."
 # -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 [package]
 name = "eQ"
 description = "Crypto Key Generator"
-version = "1.6.0"
+version = "1.7.0"
 authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
 license = "LICENSE"
 repository = "https://github.com/control-owl/eQ"
@@ -63,6 +62,7 @@ digest = "0.11.3"
 # Secrets
 shamir_share = "0.2.2"
 zeroize = { version = "1.9.2", features = ["derive"] }
+argon2 = "0.6.0"
 
 # eQ-OS
 egui_keyboard = { version = "0.9.0", optional = true }
@@ -93,7 +93,7 @@ winres = "0.1.12"
 
 [package.metadata.winres]
 OriginalFilename = "eQ.EXE"
-LegalCopyright = "OWL LICENSE 1.0 (2023-2026) Control Owl"
+LegalCopyright = "OWL License 1.0 Copyright (c) 2023-2026 Control Owl"
 FileDescription = "Crypto key generator"
 
 [package.metadata.excluded]
