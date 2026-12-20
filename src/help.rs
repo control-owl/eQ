@@ -1,3 +1,7 @@
+// authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
+// license = "OWL LICENSE 1.0"
+// -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
+
 use egui::Ui;
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use std::default::Default;

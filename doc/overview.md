@@ -4,7 +4,7 @@ eQ is a high-performance, privacy-focused key generator designed for users who w
 It supports **+290** coins, follows all major industry standards, and gives you complete transparency over every step of the key-generation process.
 
 All sensitive operations-entropy generation, mnemonic creation, seed derivation, and key generation-are performed **locally on your machine**. 
-No network connection is required.
+No network connection is required. Completely offline solution. 
 
 
 ---

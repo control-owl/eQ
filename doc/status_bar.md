@@ -23,8 +23,8 @@ The `Entropy` section displays the currently selected entropy source used for ge
 
 Available options:
 
-- RNG (Default)  
-- MULTI
+- RNG (Default)
+- MULTI (combine RNG, Jitter and Mouse movement)
 - File (In development)
 
 ---

@@ -4,8 +4,9 @@
     - Jitter
     - Mouse movement
 - ANU QRNG removed, ANU canceled their free service
-    - really disappointed in ANU
-- a lot of Crates upgraded
+- a lot of crates did get upgraded
+- License changed from "CC-BY-NC-ND-4.0" to "OWL License 1.0"
+
 
 ---
 
