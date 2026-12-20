@@ -1,4 +1,4 @@
-# eQ: High-Performance Cryptographic Key Generator
+# eQ: Crypto Key Generator
 
 ## Disclaimer
 
@@ -19,11 +19,11 @@
 █░█▄▄▄▄▄▄▄▄▄  ▀▀▀▀▀▀█░█▀▀ 
 █░░░░░░░░░░░█        █░█  
  ▀▀▀▀▀▀▀▀▀▀▀          ▀   
-CC-BY-NC-ND-4.0
+OWL LICENSE 1.0
 Control Owl [2023-2026]
 ```
 
-**eQ** is a **high-performance, security-focused cryptographic key generator** built with **Rust** and **egui**. It provides fast, deterministic, and zero-dependency key generation for **293 cryptocurrencies**, with optional **quantum-grade entropy** sourced from the **Australian National University (ANU) Quantum Random Number Generator**.
+**eQ** is a **fast security-focused offline crypto key generator** built with **Rust** and **egui**. It provides fast, deterministic, and zero-dependency key generation for **293 cryptocurrencies**.
 
 This is the second generation of our key generator, following [QR2M](https://github.com/control-owl/QR2M).
 
@@ -31,21 +31,13 @@ This is the second generation of our key generator, following [QR2M](https://git
 
 ## Key Highlights
 
-### **Quantum-grade entropy (QRNG)**
-
-eQ can source entropy from the **ANU Quantum Random Numbers Server**, which generates randomness from **vacuum fluctuations measured via quantum optics** - a fundamentally unpredictable physical process.
-
-- Official ANU QRNG service: [https://qrng.anu.edu.au](https://qrng.anu.edu.au)
-- API documentation: [https://qrng.anu.edu.au/contact/api-documentation/](https://qrng.anu.edu.au/contact/api-documentation/)
-
-This provides an additional entropy option beyond system RNGs, especially valuable for users who want **verifiable, physics-based randomness** rather than algorithmic PRNG output.
-
 ### **Security-first design**
 
 - Full **zeroization** of sensitive data
 - Wallets stored as **AES-256-GCM encrypted SVG images**
 - Optional **Shamir’s Secret Sharing** for multi-share wallet splitting
-- No external dependencies during key generation (offline-capable)
+- No external dependencies during key generation
+- Offline, no need for internet connection
 - For extra security, an offline air-gapped version was created: [eQ-OS](https://github.com/control-owl/eQ-OS)
 
 ### **Cross-platform and fast**
@@ -73,9 +65,9 @@ This provides an additional entropy option beyond system RNGs, especially valuab
 
 ## License
 
-This project is licensed under a **Creative Commons Attribution Non Commercial No Derivatives 4.0 International license**. 
+This project is licensed under a custom **OWL License 1.0**. 
 
-See the [![License](https://img.shields.io/badge/license-CC--BY--NC--ND--4.0-blue)](./LICENSE) file or the official [deed](https://creativecommons.org/licenses/by-nc-nd/4.0/deed.en).
+See the [![License](https://img.shields.io/badge/license-OWL--1.0-blue)](./LICENSE) file.
 
 ---
 

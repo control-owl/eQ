@@ -1,9 +1,11 @@
 # version 1.6.0
 - new: multi entropy combined from:
     - RNG
-    - QRNG
     - Jitter
     - Mouse movement
+- ANU QRNG removed, ANU canceled their free service
+- a lot of crates did get upgraded
+- License changed from "CC-BY-NC-ND-4.0" to "OWL License 1.0"
 
 
 ---

@@ -1,13 +1,11 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "CC-BY-NC-ND-4.0  [2023-2026]  Control Owl"
-
+// license = "OWL LICENSE 1.0"
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 use crate::{
   AddressPrivateData, AppError, ChildEd25519KeySecretData, ChildSecp256k1KeySecretData, CryptoPublicKey, CryptoWallet, DerivationPathData,
   FunctionOutput, MnemonicLanguage, MoneroKeys, Zeroizing,
 };
-use base32::Alphabet;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bech32::{Bech32, Hrp, encode, segwit};
@@ -1633,7 +1631,9 @@ pub fn generate_nem_address(
   let checksum = keccak256_nis1(payload.clone());
   payload.extend_from_slice(&checksum[..4]);
 
-  let b32 = base32::encode(Alphabet::Rfc4648 { padding: false }, &payload);
+  // let b32 = base32::encode(Alphabet::Rfc4648 { padding: false }, &payload);
+  let b32 = base32::RFC4648.encode(&payload);
+
   let nem_address = b32.chars().enumerate().fold(String::new(), |mut acc, (i, c)| {
     if i > 0 && i % 6 == 0 {
       acc.push('-');
@@ -2373,8 +2373,7 @@ pub fn generate_algorand_address(pubkey: Zeroizing<Vec<u8>>) -> FunctionOutput<Z
   payload[..32].copy_from_slice(&pubkey);
   payload[32..].copy_from_slice(&*checksum);
 
-  let address = Zeroizing::new(base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &*payload));
-  // let address = address.trim_end_matches('=').to_string();
+  let address: Zeroizing<String> = Zeroizing::new(base32::RFC4648.encode(&*payload).trim_end_matches('=').to_string());
 
   if address.len() != 58 {
     return Err(AppError::log(format!("Unexpected Algorand address length: {}", address.len())));

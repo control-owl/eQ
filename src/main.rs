@@ -1,6 +1,5 @@
 // authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-// license = "CC-BY-NC-ND-4.0  [2023-2026]  Control Owl"
-
+// license = "OWL LICENSE 1.0"
 // -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

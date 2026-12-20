@@ -1,14 +1,14 @@
 # authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-# license = "CC-BY-NC-ND-4.0  [2023-2026]  Control Owl"
+# license = "OWL LICENSE 1.0"
 
 # -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
 
 [package]
 name = "eQ"
-description = "High-Performance Cryptographic Key Generator"
+description = "Crypto Key Generator"
 version = "1.6.0"
 authors = ["Control Owl <eq[at]r-o0-t[dot]wtf>"]
-license = "CC-BY-NC-ND-4.0"
+license = "LICENSE"
 repository = "https://github.com/control-owl/eQ"
 readme = "README.md"
 edition = "2024"
@@ -19,9 +19,9 @@ build = "build.rs"
 [dependencies]
 
 # GUI
-egui = "0.38.0"
-eframe = "0.38.0"
-egui_extras = { version = "0.38.0", features = ["svg", "image", "all_loaders"] }
+egui = "0.38.1"
+eframe = "0.38.1"
+egui_extras = { version = "0.38.1", features = ["svg", "image", "all_loaders"] }
 egui_commonmark = { version = "0.27.0", features = ["load-images"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 rfd = "0.18.0"
@@ -45,14 +45,14 @@ secp256k1 = "0.33.1"
 ed25519-dalek = "3.0.0"
 ed25519-bip32 = "0.5.0"
 curve25519-dalek = "5.1.0"
-sp-core = "44.0.0"
+sp-core = "45.0.0"
 num-bigint = "0.5.1"
 
 # Encodings and formatting
 hex = "0.4.3"
 bs58 = "0.5.1"
 bech32 = "0.12.0"
-base32 = "0.5.1"
+base32 = "1.0.0"
 base64 = "0.23.1"
 base58-monero = "2.1.0"
 crc32fast = "1.5.6"
@@ -64,12 +64,8 @@ digest = "0.11.3"
 shamir_share = "0.2.2"
 zeroize = { version = "1.9.2", features = ["derive"] }
 
-# ANU
-ureq = "3.6.0"
-serde = { version = "1.0.229", features = ["derive"] }
-
 # eQ-OS
-egui_keyboard = { version = "0.8.0", optional = true }
+egui_keyboard = { version = "0.9.0", optional = true }
 
 
 # -.-. --- .--. -.-- .-. .. --. .... - / -.-. --- -. - .-. --- .-.. / --- .-- .-..
@@ -97,7 +93,7 @@ winres = "0.1.12"
 
 [package.metadata.winres]
 OriginalFilename = "eQ.EXE"
-LegalCopyright = "CC-BY-NC-ND-4.0 (2023-2026) Control Owl"
+LegalCopyright = "OWL LICENSE 1.0 (2023-2026) Control Owl"
 FileDescription = "Crypto key generator"
 
 [package.metadata.excluded]

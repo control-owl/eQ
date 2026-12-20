@@ -23,8 +23,8 @@ The `Entropy` section displays the currently selected entropy source used for ge
 
 Available options:
 
-- RNG (Default)  
-- QRNG  
+- RNG (Default)
+- MULTI (combine RNG, Jitter and Mouse movement)
 - File (In development)
 
 ---
@@ -44,17 +44,6 @@ From a security perspective, local RNG is deterministic only in the sense that i
 
 ---
 
-#### QRNG
-
-Selecting `QRNG` uses quantum entropy downloaded from the ANU Quantum Random Number Generator API.
-
-When `QRNG` is selected and you press `Generate New Wallet`, a dedicated window appears:
-
-![ANU](doc/attachments/anu-default-window.png)
-
-For detailed behavior, extraction modes, and security considerations, refer to the **`ANU QRNG`** documentation section.
-
----
 
 #### File (In Development)
 
